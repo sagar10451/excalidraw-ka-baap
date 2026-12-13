@@ -1,0 +1,1092 @@
+import {
+  defaultStyle, svg, make, renderElement, pointTypes, bounds, textElement,
+  measureText, readBoard, exportSVG, starterBoard, imageSource, font, labelTypes,
+  labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
+  readClipboardTable, tableElements, updateTableCell,
+} from './board.js';
+
+const $ = id => document.getElementById(id);
+const canvas = $('canvas');
+const surface = $('surface');
+const elements = $('elements');
+const overlay = $('overlay');
+
+const paths = {
+  select: '<path d="m5 3 13 10-6 .8-2.7 5.5L5 3Z"/>',
+  hand: '<path d="M8 12V5a1.4 1.4 0 0 1 2.8 0v5-7a1.4 1.4 0 0 1 2.8 0v7-5a1.4 1.4 0 0 1 2.8 0v6-3a1.4 1.4 0 0 1 2.8 0v7a6 6 0 0 1-11.3 2.8l-3-4.2a1.5 1.5 0 0 1 2.3-1.9L8 12Z"/>',
+  rectangle: '<rect x="4" y="5" width="16" height="14" rx="2"/>',
+  diamond: '<path d="m12 3 9 9-9 9-9-9 9-9Z"/>',
+  ellipse: '<ellipse cx="12" cy="12" rx="8" ry="8"/>',
+  arrow: '<path d="M4 18 19 5m-8 0h8v8"/>',
+  line: '<path d="M4 19 20 5"/>',
+  freehand: '<path d="m15.5 4.5 4 4M4 20l1-5L16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1Z"/>',
+  text: '<path d="M5 7V4h14v3M12 4v16m-3 0h6"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 4-3 3 2 4-5 5 6"/>',
+  eraser: '<path d="m13 5-9 9a2 2 0 0 0 0 2.8L7.2 20H12l8-8a2 2 0 0 0 0-2.8L16 5a2 2 0 0 0-3 0ZM8 10l7 7m-3 3h8"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.7 9a2.4 2.4 0 1 1 3.3 2.2c-.7.3-1 .7-1 1.8m0 3.4h.01"/>',
+  board: '<rect x="4" y="4" width="16" height="14" rx="2"/><path d="M8 8h8m-8 4h4m0 6v3m-3 0h6"/>',
+  menu: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  export: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
+  check: '<path d="m5 12 4 4 10-10"/>',
+  undo: '<path d="m8 5-4 5 4 5m-4-5h10a5 5 0 0 1 5 5v2"/>',
+  redo: '<path d="m16 5 4 5-4 5m4-5H10a5 5 0 0 0-5 5v2"/>',
+  minus: '<path d="M5 12h14"/>',
+  plus: '<path d="M5 12h14m-7-7v14"/>',
+  fit: '<path d="M9 4H4v5m11-5h5v5m0 6v5h-5m-6 0H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
+  sliders: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="white"/><circle cx="15" cy="17" r="2" fill="white"/>',
+  keyboard: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M6.5 9h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M6.5 12h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 15h8"/>',
+  duplicate: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  front: '<rect x="8" y="4" width="12" height="12" rx="2"/><path d="M8 8H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2"/>',
+  back: '<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M16 16h2a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v2"/>',
+  delete: '<path d="M4 7h16m-14 0 1 13h10l1-13m-9 0V4h6v3m-5 4v5m4-5v5"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+};
+function icon(name, size = 19) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+}
+
+const toolGroups = [
+  [['select', 'Select', 'V'], ['hand', 'Hand', 'H']],
+  [['rectangle', 'Rectangle', 'R'], ['diamond', 'Diamond', 'D'], ['ellipse', 'Ellipse', 'O'], ['arrow', 'Arrow', 'A'], ['line', 'Line', 'L'], ['freehand', 'Draw', 'P'], ['text', 'Text', 'T'], ['image', 'Image', 'I']],
+  [['eraser', 'Eraser', 'E']],
+];
+const shortcuts = new Map(toolGroups.flat().map(([id, , key]) => [key.toLowerCase(), id]));
+for (const [groupIndex, group] of toolGroups.entries()) {
+  if (groupIndex) {
+    const divider = document.createElement('span');
+    divider.className = 'tool-divider';
+    $('tools').append(divider);
+  }
+  for (const [id, label, key] of group) {
+    const button = document.createElement('button');
+    button.innerHTML = icon(id, 20);
+    button.className = 'tool-button';
+    button.dataset.tool = id;
+    button.title = label + ' (' + key + ')';
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-keyshortcuts', key);
+    button.addEventListener('click', () => chooseTool(id));
+    $('tools').append(button);
+  }
+}
+const icons = {
+  'board-icon': 'board', 'file-menu-button': 'menu', 'export-icon': 'export', 'properties-icon': 'sliders',
+  'help': 'help', 'empty-icon': 'freehand', 'undo': 'undo', 'redo': 'redo', 'zoom-out': 'minus',
+  'zoom-in': 'plus', 'fit': 'fit', 'shortcut-icon': 'keyboard', 'close-help': 'close',
+};
+for (const [id, name] of Object.entries(icons)) $(id).innerHTML = icon(name, id === 'empty-icon' ? 26 : 18);
+for (const button of $('selection-actions').querySelectorAll('button')) {
+  button.innerHTML = icon(button.dataset.action, 18);
+  button.className = 'icon-button';
+}
+
+const localKey = 'fieldnote.board.v1';
+let board;
+try {
+  board = readBoard(JSON.parse(localStorage.getItem(localKey)));
+} catch {
+  board = starterBoard();
+}
+let tool = 'select';
+let spaceHeld = false;
+let view = { x: 0, y: 0, scale: 1 };
+let selection = new Set();
+let inspectedId = null;
+let style = { ...defaultStyle };
+let undo = [];
+let redo = [];
+let gesture = null;
+let textEditor = null;
+let lastCanvasClick = null;
+let copyBuffer = [];
+let noticeTimer;
+
+function notify(message) {
+  $('notice').textContent = message;
+  $('notice').hidden = false;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3200);
+}
+function persist() {
+  try {
+    localStorage.setItem(localKey, JSON.stringify(board));
+    $('save-status').innerHTML = icon('check', 14) + 'Saved locally';
+  } catch {
+    $('save-status').textContent = 'Local save unavailable';
+    notify('Local storage is unavailable. Export a board file to keep your work.');
+  }
+}
+function commit(next, previous = board) {
+  undo.push(previous);
+  if (undo.length > 100) undo.shift();
+  redo = [];
+  board = { ...next, items: compactListOrder(next.items) };
+  persist();
+  render();
+}
+function commitItems(items) {
+  commit({ ...board, items });
+}
+function history(direction) {
+  if (gesture) return;
+  const source = direction === 'undo' ? undo : redo;
+  const destination = direction === 'undo' ? redo : undo;
+  if (!source.length) return;
+  destination.push(board);
+  board = source.pop();
+  selection.clear();
+  persist();
+  render();
+}
+function chooseTool(value) {
+  if (gesture) return;
+  if (value === 'image') {
+    $('image-file').click();
+    return;
+  }
+  tool = value;
+  if (value !== 'select') selection.clear();
+  render();
+}
+
+const strokeColors = [
+  ['Ink', '#223b30'], ['Green', '#527a64'], ['Blue', '#3b6587'],
+  ['Purple', '#78588f'], ['Red', '#a04d49'], ['Ochre', '#96703a'],
+];
+const fillColors = [
+  ['Transparent', 'none'], ['Mint', '#e0eddf'], ['Blue', '#dceaf6'],
+  ['Lavender', '#ede8f4'], ['Rose', '#f4dedc'], ['Sand', '#f6ead3'],
+];
+
+function buildStyles() {
+  for (const [key, colors] of [['stroke', strokeColors], ['fill', fillColors]]) {
+    for (const [name, value] of colors) {
+      const button = document.createElement('button');
+      button.className = 'swatch' + (value === 'none' ? ' transparent' : '');
+      button.style.setProperty('--swatch', value);
+      button.title = name;
+      button.setAttribute('aria-label', name);
+      button.dataset.value = value;
+      button.addEventListener('click', () => setStyle(key, value));
+      $(key + '-colors').append(button);
+    }
+  }
+  for (const [key, values] of [['width', [[1, 'Thin'], [2, 'Medium'], [4, 'Thick']]], ['pattern', [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']]]]) {
+    for (const [value, name] of values) {
+      const button = document.createElement('button');
+      button.dataset.value = value;
+      button.title = name;
+      button.setAttribute('aria-label', name);
+      const dash = { dashed: '5 3', dotted: '1 4' }[value] ?? 'none';
+      button.innerHTML = `<svg width="26" height="17" viewBox="0 0 26 17" aria-hidden="true"><path d="M3 8.5h20" fill="none" stroke="currentColor" stroke-width="${key === 'width' ? value : 1.7}" stroke-dasharray="${dash}" stroke-linecap="round"/></svg>`;
+      button.addEventListener('click', () => setStyle(key, value));
+      $(key + '-controls').append(button);
+    }
+  }
+  $('opacity').addEventListener('input', event => { $('opacity-value').value = event.target.value + '%'; });
+  $('opacity').addEventListener('change', event => setStyle('opacity', Number(event.target.value)));
+}
+function setStyle(key, value) {
+  const selected = board.items.filter(item => selection.has(item.id) && acceptsStyle(item, key));
+  if (selected.length) {
+    const ids = new Set(selected.map(item => item.id));
+    if (selected.some(item => item[key] !== value)) {
+      commitItems(board.items.map(item => ids.has(item.id) ? { ...item, [key]: value } : item));
+    }
+  } else if (!selection.size) {
+    style = { ...style, [key]: value };
+  }
+  renderUI();
+}
+function acceptsStyle(item, key) {
+  if (key === 'opacity') return true;
+  if (item.type === 'image') return false;
+  if (item.type === 'text') return key === 'stroke';
+  if (key === 'fill') return !pointTypes.has(item.type);
+  return true;
+}
+
+function inspectedListItem() {
+  const item = byId(inspectedId);
+  if (!item) return null;
+  if (listStyleOf(item)) return item;
+  return board.items.find(other => (other.labelFor === item.id || (item.group && other.group === item.group))
+    && listStyleOf(other)) ?? null;
+}
+$('list-style').addEventListener('change', event => {
+  const item = inspectedListItem();
+  const listStyle = event.target.value;
+  if (!item || listStyle === listStyleOf(item)) return;
+  const items = board.items.map(other => other.id === item.id || (item.listId && other.listId === item.listId)
+    ? sizeTextItem({ ...other, listStyle }) : other);
+  commitItems(alignLabels(items));
+});
+
+function renderUI() {
+  for (const button of $('tools').querySelectorAll('[data-tool]')) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
+  canvas.dataset.tool = spaceHeld ? 'hand' : tool;
+  canvas.classList.toggle('no-grid', !board.grid);
+  $('grid-menu-item').textContent = board.grid ? 'Hide grid' : 'Show grid';
+  if (document.activeElement !== $('title')) $('title').value = board.title;
+  $('undo').disabled = !undo.length;
+  $('redo').disabled = !redo.length;
+  $('zoom-level').textContent = Math.round(view.scale * 100) + '%';
+  $('empty').hidden = board.items.length > 0 || Boolean(gesture) || Boolean(textEditor);
+  if (!selection.has(inspectedId)) inspectedId = null;
+  $('inspector').hidden = !inspectedId || Boolean(textEditor);
+  const listStyle = listStyleOf(inspectedListItem());
+  $('list-properties').hidden = !listStyle;
+  if (listStyle) $('list-style').value = listStyle;
+  $('selection-actions').hidden = !selection.size;
+  const selected = board.items.filter(item => selection.has(item.id));
+  for (const [key, id] of Object.entries({ stroke: 'stroke-colors', fill: 'fill-colors', width: 'width-controls', pattern: 'pattern-controls' })) {
+    const matching = selected.filter(item => acceptsStyle(item, key));
+    const current = selection.size ? matching[0]?.[key] : style[key];
+    for (const control of $(id).children) {
+      control.disabled = selection.size > 0 && !matching.length;
+      control.setAttribute('aria-pressed', String(matching.every(item => item[key] === current) && String(current) === control.dataset.value));
+    }
+  }
+  if (document.activeElement !== $('opacity')) $('opacity').value = selected[0]?.opacity ?? style.opacity;
+  $('opacity-value').value = $('opacity').value + '%';
+}
+function applyView() {
+  $('viewport').setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.scale})`);
+  const gridSize = 22 * Math.max(.7, view.scale);
+  canvas.style.backgroundSize = gridSize + 'px ' + gridSize + 'px';
+  canvas.style.backgroundPosition = (view.x % gridSize) + 'px ' + (view.y % gridSize) + 'px';
+  $('zoom-level').textContent = Math.round(view.scale * 100) + '%';
+}
+function renderOverlay() {
+  overlay.replaceChildren();
+  const draft = gesture?.draft;
+  if (draft) overlay.append(renderElement(draft));
+  const area = gesture?.type === 'marquee' ? gesture.area : null;
+  const selected = bounds(board.items.filter(item => selection.has(item.id)));
+  const box = area ?? selected;
+  if (!box) return;
+  const scale = view.scale;
+  const padding = area ? 0 : 5 / scale;
+  overlay.append(svg('rect', {
+    x: box.x - padding, y: box.y - padding, width: box.w + padding * 2, height: box.h + padding * 2,
+    fill: area ? '#4a8f6130' : 'none', stroke: '#44865b', 'stroke-width': 1.25 / scale,
+    'stroke-dasharray': area ? 'none' : [4 / scale, 2.5 / scale].join(' '),
+  }));
+  if (area || gesture?.type === 'move' || textEditor) return;
+  const selectedObjects = board.items.filter(item => selection.has(item.id) && !item.labelFor);
+  const onlyPoint = selectedObjects.length === 1 && ['line', 'arrow'].includes(selectedObjects[0].type)
+    ? selectedObjects[0] : null;
+  if (onlyPoint) {
+    for (const index of [0, onlyPoint.points.length - 1]) {
+      const [dx, dy] = onlyPoint.points[index];
+      overlay.append(svg('circle', {
+        cx: onlyPoint.x + dx, cy: onlyPoint.y + dy, r: 5 / scale, fill: 'white',
+        stroke: '#44865b', 'stroke-width': 1.25 / scale, 'data-handle': 'point', 'data-index': index,
+        'data-item-id': onlyPoint.id,
+        style: 'cursor:grab',
+      }));
+    }
+    return;
+  }
+  for (const [edgeX, edgeY, cursor] of [[0, 0, 'nwse'], [1, 0, 'nesw'], [0, 1, 'nesw'], [1, 1, 'nwse']]) {
+    const x = box.x + (edgeX ? box.w + padding : -padding);
+    const y = box.y + (edgeY ? box.h + padding : -padding);
+    overlay.append(svg('rect', {
+      x: x - 4 / scale, y: y - 4 / scale, width: 8 / scale, height: 8 / scale,
+      fill: 'white', stroke: '#44865b', 'stroke-width': 1.25 / scale, rx: 1 / scale,
+      'data-handle': 'resize', 'data-x': edgeX, 'data-y': edgeY, style: 'cursor:' + cursor + '-resize',
+    }));
+  }
+}
+function render() {
+  const drawings = board.items.flatMap(item => {
+    if (item.id !== textEditor?.id) return [renderElement(item, true)];
+    return item.type === 'table-cell' ? [renderElement({ ...item, text: '' }, true)] : [];
+  });
+  elements.replaceChildren(...drawings);
+  applyView();
+  renderOverlay();
+  renderUI();
+}
+
+function fit(allowUpscale = false) {
+  const box = bounds(board.items);
+  if (!box) {
+    view = { x: 0, y: 0, scale: 1 };
+  } else {
+    const pad = canvas.clientWidth < 600 ? 49 : 135;
+    const scale = Math.max(.08, Math.min(allowUpscale ? 1.65 : 1.12, (canvas.clientWidth - pad) / Math.max(20, box.w), (canvas.clientHeight - pad) / Math.max(20, box.h)));
+    view = {
+      scale,
+      x: (canvas.clientWidth - box.w * scale) / 2 - box.x * scale,
+      y: (canvas.clientHeight - box.h * scale) * .45 - box.y * scale,
+    };
+  }
+  render();
+}
+function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+  if (gesture || textEditor) return;
+  scale = Math.max(.08, Math.min(8, scale));
+  const change = scale / view.scale;
+  view = { scale, x: x - (x - view.x) * change, y: y - (y - view.y) * change };
+  applyView();
+  renderOverlay();
+}
+function screenPoint(event) {
+  const rect = surface.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+function worldPoint({ x, y }) {
+  return { x: (x - view.x) / view.scale, y: (y - view.y) / view.scale };
+}
+function region(a, b) {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
+}
+function byId(id) {
+  return board.items.find(item => item.id === id);
+}
+function related(item, items = board.items) {
+  const container = byId(item.labelFor) ?? item;
+  const objects = container.group
+    ? items.filter(other => other.group === container.group)
+    : [container];
+  const ids = new Set(objects.map(other => other.id));
+  const tables = new Set(objects.map(other => other.tableId).filter(Boolean));
+  return [...ids, ...items.filter(other => !ids.has(other.id) && (ids.has(other.labelFor) || tables.has(other.tableId))).map(other => other.id)];
+}
+function alignLabels(items) {
+  const containers = new Map(items.filter(item => labelTypes.has(item.type)).map(item => [item.id, item]));
+  return items.map(item => item.labelFor && containers.has(item.labelFor)
+    ? positionLabel(item, containers.get(item.labelFor)) : item);
+}
+function targetItem(target) {
+  return byId(target?.closest('[data-id]')?.dataset.id);
+}
+function erase(target) {
+  const item = targetItem(target);
+  if (item) {
+    const deleted = new Set(related(item));
+    board = { ...board, items: board.items.filter(other => !deleted.has(other.id)) };
+    render();
+  }
+}
+function capture(event, action) {
+  gesture = { ...action, pointer: event.pointerId };
+  surface.setPointerCapture(event.pointerId);
+  canvas.dataset.drag = 'true';
+}
+
+surface.addEventListener('pointerdown', event => {
+  if (gesture || ![0, 1].includes(event.button)) return;
+  if (textEditor) textEditor.input.blur();
+  event.preventDefault();
+  canvas.focus({ preventScroll: true });
+  const screen = screenPoint(event);
+  const at = worldPoint(screen);
+  const item = targetItem(event.target);
+  const handle = event.target.dataset.handle;
+  const previous = board;
+  const lastClick = lastCanvasClick;
+  lastCanvasClick = null;
+  if (event.button === 1 || spaceHeld || tool === 'hand') {
+    capture(event, { type: 'pan', screen, view });
+  } else if (tool === 'eraser') {
+    capture(event, { type: 'erase', previous });
+    erase(event.target);
+  } else if (tool === 'select') {
+    const click = !handle && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+      && (!item || ['text', 'table-cell'].includes(item.type) || labelTypes.has(item.type))
+      ? { id: item?.id ?? null, ...screen } : null;
+    if (click && lastClick?.id === click.id && performance.now() - lastClick.time < 450
+      && Math.hypot(lastClick.x - screen.x, lastClick.y - screen.y) < 8) {
+      if (item && ['text', 'table-cell'].includes(item.type)) openText(at, item, byId(item.labelFor));
+      else if (item) {
+        const label = board.items.find(other => other.labelFor === item.id);
+        const groupedText = item.group && item.type !== 'arrow' && board.items.find(other =>
+          other.type === 'text' && other.group === item.group && !other.labelFor
+          && other.x >= item.x && other.y >= item.y && other.x + other.w <= item.x + item.w && other.y + other.h <= item.y + item.h);
+        if (!label && groupedText) openText(at, groupedText);
+        else openText(labelCenter(item), label, item);
+      } else openText(at);
+      return;
+    }
+    if (handle) {
+      capture(event, {
+        type: handle, at, previous, box: bounds(board.items.filter(other => selection.has(other.id))),
+        edgeX: Number(event.target.dataset.x), edgeY: Number(event.target.dataset.y), index: Number(event.target.dataset.index),
+        itemId: event.target.dataset.itemId,
+      });
+    } else if (item) {
+      const ids = related(item);
+      if (event.shiftKey && selection.has(item.id)) {
+        ids.forEach(id => selection.delete(id));
+      } else {
+        if (!selection.has(item.id) && !event.shiftKey) selection.clear();
+        ids.forEach(id => selection.add(id));
+        inspectedId = item.id;
+        const panelWidth = parseFloat(getComputedStyle(canvas).getPropertyValue('--sidebar'));
+        $('inspector').classList.toggle('inspector-left', canvas.clientWidth - screen.x < panelWidth + 12);
+        capture(event, { type: 'move', at, previous, click });
+      }
+    } else {
+      if (!event.shiftKey) selection.clear();
+      capture(event, { type: 'marquee', at, initial: new Set(selection), click });
+    }
+  } else if (tool === 'text') {
+    const existing = item && ['text', 'table-cell'].includes(item.type) ? item : null;
+    openText(at, existing, existing && byId(existing.labelFor));
+  } else {
+    const draft = make(tool, { x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined }, style);
+    capture(event, { type: 'draw', at, draft });
+  }
+  render();
+});
+
+function constrain(from, to, type) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (type === 'line' || type === 'arrow') {
+    const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * Math.PI / 4;
+    const length = Math.hypot(dx, dy);
+    return { x: from.x + Math.cos(angle) * length, y: from.y + Math.sin(angle) * length };
+  }
+  const length = Math.max(Math.abs(dx), Math.abs(dy));
+  return { x: from.x + (dx < 0 ? -length : length), y: from.y + (dy < 0 ? -length : length) };
+}
+function resize(at, event) {
+  const { previous, box, edgeX, edgeY, at: start } = gesture;
+  const originalW = Math.max(.01, box.w);
+  const originalH = Math.max(.01, box.h);
+  const deltaX = (at.x - start.x) * (edgeX ? 1 : -1);
+  const deltaY = (at.y - start.y) * (edgeY ? 1 : -1);
+  let sx = Math.max(2, originalW + deltaX) / originalW;
+  let sy = Math.max(2, originalH + deltaY) / originalH;
+  const selected = previous.items.filter(item => selection.has(item.id));
+  if (event.shiftKey || selected.some(item => ['text', 'image', 'table-cell'].includes(item.type))) {
+    sx = sy = Math.abs(deltaX / originalW) > Math.abs(deltaY / originalH) ? sx : sy;
+  }
+  if (box.w === 0) sx = 1;
+  if (box.h === 0) sy = 1;
+  const anchorX = edgeX ? box.x : box.x + box.w;
+  const anchorY = edgeY ? box.y : box.y + box.h;
+  const items = previous.items.map(item => {
+    if (!selection.has(item.id)) return item;
+    const next = { ...item, x: anchorX + (item.x - anchorX) * sx, y: anchorY + (item.y - anchorY) * sy, w: item.w * sx, h: item.h * sy };
+    if (pointTypes.has(item.type)) next.points = item.points.map(([x, y]) => [x * sx, y * sy]);
+    if (item.type === 'text') {
+      next.size = Math.max(1, item.size * sx);
+      return sizeTextItem(next);
+    }
+    if (item.type === 'table-cell') next.size = Math.max(1, item.size * sx);
+    return next;
+  });
+  board = { ...previous, items: alignLabels(items) };
+}
+
+surface.addEventListener('pointermove', event => {
+  if (gesture?.pointer !== event.pointerId) return;
+  const screen = screenPoint(event);
+  const at = worldPoint(screen);
+  switch (gesture.type) {
+    case 'pan':
+      view = { ...gesture.view, x: gesture.view.x + screen.x - gesture.screen.x, y: gesture.view.y + screen.y - gesture.screen.y };
+      applyView();
+      return;
+    case 'draw': {
+      const { draft, at: start } = gesture;
+      const end = event.shiftKey && tool !== 'freehand' ? constrain(start, at, tool) : at;
+      const point = [end.x - start.x, end.y - start.y];
+      if (tool === 'freehand') {
+        const [lastX, lastY] = draft.points.at(-1);
+        if (Math.hypot(point[0] - lastX, point[1] - lastY) > .9 / view.scale) draft.points.push(point);
+      } else if (pointTypes.has(tool)) {
+        draft.points = [[0, 0], point];
+      } else {
+        Object.assign(draft, region(start, end));
+      }
+      renderOverlay();
+      return;
+    }
+    case 'move': {
+      const dx = at.x - gesture.at.x;
+      const dy = at.y - gesture.at.y;
+      if (!gesture.moved && Math.hypot(dx, dy) * view.scale < 3) return;
+      gesture.moved = true;
+      const items = gesture.previous.items.map(item => selection.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item);
+      board = { ...gesture.previous, items };
+      break;
+    }
+    case 'marquee':
+      gesture.area = region(gesture.at, at);
+      renderOverlay();
+      return;
+    case 'resize':
+      resize(at, event);
+      break;
+    case 'point': {
+      const items = gesture.previous.items.map(item => {
+        if (item.id !== gesture.itemId) return item;
+        const points = item.points.map((point, index) => index === gesture.index ? [at.x - item.x, at.y - item.y] : point);
+        return { ...item, points };
+      });
+      board = { ...gesture.previous, items: alignLabels(items) };
+      break;
+    }
+    case 'erase':
+      for (const point of event.getCoalescedEvents?.() ?? []) erase(document.elementFromPoint(point.clientX, point.clientY));
+      erase(document.elementFromPoint(event.clientX, event.clientY));
+      return;
+  }
+  render();
+});
+
+function endGesture(cancelled) {
+  if (!gesture) return;
+  const action = gesture;
+  gesture = null;
+  canvas.dataset.drag = 'false';
+  if (surface.hasPointerCapture(action.pointer)) surface.releasePointerCapture(action.pointer);
+  if (cancelled) {
+    if (action.previous) board = action.previous;
+    if (action.view) view = action.view;
+    render();
+    return;
+  }
+  if (action.type === 'draw') {
+    const item = action.draft;
+    const box = bounds([item]);
+    if (item.type === 'freehand' || Math.max(box.w, box.h) * view.scale > 3) {
+      if (item.type === 'freehand' || pointTypes.has(item.type) || (item.w > 0 && item.h > 0)) {
+        if (item.type !== 'freehand') {
+          tool = 'select';
+          selection = new Set([item.id]);
+        }
+        commitItems([...board.items, item]);
+        return;
+      }
+    }
+  } else if (action.type === 'marquee' && action.area) {
+    const { x, y, w, h } = action.area;
+    selection = new Set(action.initial);
+    for (const item of board.items) {
+      const b = bounds([item]);
+      if (b.x >= x && b.y >= y && b.x + b.w <= x + w && b.y + b.h <= y + h) {
+        related(item).forEach(id => selection.add(id));
+      }
+    }
+  } else if (action.previous && action.previous !== board) {
+    commit(board, action.previous);
+    return;
+  }
+  render();
+}
+surface.addEventListener('pointerup', event => {
+  if (event.pointerId !== gesture?.pointer) return;
+  const click = gesture.click;
+  if (click && !gesture.moved) {
+    const up = screenPoint(event);
+    const area = gesture.area;
+    if ((!area || Math.max(area.w, area.h) * view.scale < 4) && Math.hypot(up.x - click.x, up.y - click.y) < 4) {
+      lastCanvasClick = { ...click, time: performance.now() };
+    }
+  }
+  endGesture(false);
+});
+surface.addEventListener('pointercancel', event => { if (event.pointerId === gesture?.pointer) endGesture(true); });
+surface.addEventListener('lostpointercapture', event => { if (event.pointerId === gesture?.pointer) endGesture(true); });
+canvas.addEventListener('wheel', event => {
+  if (!surface.contains(event.target) || textEditor || gesture) return;
+  event.preventDefault();
+  const mode = [1, 18, canvas.clientHeight][event.deltaMode] ?? 1;
+  if (event.ctrlKey || event.metaKey) {
+    const point = screenPoint(event);
+    zoom(view.scale * Math.exp(-event.deltaY * mode * .009), point.x, point.y);
+  } else {
+    view.x -= (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * mode;
+    view.y -= (event.shiftKey ? 0 : event.deltaY) * mode;
+    applyView();
+  }
+}, { passive: false });
+
+function openText(at, existing, container) {
+  const editor = document.createElement('div');
+  editor.className = 'text-editor';
+  const toolbar = document.createElement('div');
+  toolbar.className = 'text-editor-toolbar';
+  toolbar.setAttribute('role', 'group');
+  toolbar.setAttribute('aria-label', 'Paste mode');
+  const input = document.createElement('textarea');
+  input.setAttribute('aria-label', 'Canvas text');
+  input.spellcheck = false;
+  input.value = existing?.text ?? '';
+  let pasteMode = null;
+  const modeButtons = new Map();
+  for (const [mode, label] of [
+    ['BP', 'Paste lines as bullet points'],
+    ['LS', 'Paste lines as separate text blocks'],
+    ['LSP', 'Paste lines as separate bullet points'],
+  ]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = mode;
+    button.title = label;
+    button.setAttribute('aria-label', mode + ' — ' + label);
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', () => {
+      pasteMode = pasteMode === mode ? null : mode;
+      for (const [key, toggle] of modeButtons) toggle.setAttribute('aria-pressed', String(key === pasteMode));
+      input.focus();
+    });
+    modeButtons.set(mode, button);
+    toolbar.append(button);
+  }
+  editor.append(toolbar, input);
+  const location = existing ?? at;
+  const size = existing?.size ?? 24;
+  const weight = existing?.weight ?? 500;
+  const center = container && labelCenter(container);
+  const left = location.x * view.scale + view.x;
+  input.style.fontFamily = font;
+  input.style.fontSize = size * view.scale + 'px';
+  input.style.fontWeight = weight;
+  input.style.color = existing?.stroke ?? style.stroke;
+  if (center) input.style.textAlign = 'center';
+  function sizeInput() {
+    const textWidth = Math.max(140, measureText(input.value, size, weight).w * view.scale + 30);
+    const width = Math.min(textWidth, Math.max(100, canvas.clientWidth - 10));
+    const start = center ? center.x * view.scale + view.x - width / 2 : left;
+    editor.style.width = width + 'px';
+    editor.style.left = Math.max(0, Math.min(canvas.clientWidth - width, start)) + 'px';
+    input.style.height = 'auto';
+    const toolbarHeight = toolbar.offsetHeight;
+    const height = Math.min(input.scrollHeight, Math.max(40, canvas.clientHeight - toolbarHeight - 8));
+    input.style.height = height + 'px';
+    const top = center ? center.y * view.scale + view.y - height / 2 : location.y * view.scale + view.y;
+    editor.style.top = Math.max(0, Math.min(canvas.clientHeight - height - toolbarHeight, top - toolbarHeight)) + 'px';
+  }
+  function finish(cancelled, splitRows = [], pastedTable = null) {
+    textEditor = null;
+    editor.remove();
+    tool = 'select';
+    if (cancelled) {
+      render();
+      return;
+    }
+    let items = board.items;
+    let next = existing;
+    if (existing?.type === 'table-cell') {
+      if (input.value !== existing.text) {
+        items = updateTableCell(items, existing, input.value);
+        next = items.find(item => item.id === existing.id);
+        selection = new Set(related(next, items));
+      }
+    } else if (input.value.trim() && input.value !== existing?.text) {
+      next = existing
+        ? sizeTextItem({ ...existing, text: input.value })
+        : textElement(input.value, at.x, at.y, {}, style);
+      if (container) next = positionLabel({ ...next, labelFor: container.id, labelBackdrop: container.type === 'arrow' }, container);
+      items = existing
+        ? board.items.map(item => item.id === next.id ? next : item)
+        : container
+          ? board.items.flatMap(item => item.id === container.id ? [item, next] : [item])
+          : [...board.items, next];
+      selection = new Set(related(next, items));
+    } else if (existing && !input.value.trim()) {
+      next = null;
+      selection.clear();
+      items = board.items.filter(item => item.id !== existing.id);
+    }
+    const gap = Math.max(4, size * .25);
+    const outline = next?.tableId && bounds(items.filter(item => item.tableId === next.tableId));
+    const cover = container && bounds([container, ...(next ? [next] : [])]);
+    const anchor = outline
+      ? { x: outline.x, y: outline.y + outline.h + gap }
+      : cover ? { x: cover.x + cover.w + gap * 2, y: cover.y }
+        : { x: location.x, y: next ? next.y + next.h + gap : location.y };
+    if (pastedTable) {
+      const table = tableElements(pastedTable, anchor.x, anchor.y);
+      items = [...items, ...table];
+      selection = new Set(table.map(item => item.id));
+    } else if (splitRows.length) {
+      let y = anchor.y;
+      const pasteStyle = { ...style, stroke: existing?.stroke ?? style.stroke, opacity: existing?.opacity ?? style.opacity };
+      const asBullets = pasteMode === 'LSP';
+      const listId = asBullets ? crypto.randomUUID() : undefined;
+      let order = 0;
+      const blocks = splitRows.map(({ text, depth, marked }) => {
+        const list = marked ? { listId, listOrder: order++, listDepth: depth, listStyle: 'bullets' } : {};
+        const block = textElement(text, anchor.x + depth * size, y, { size, weight, ...list }, pasteStyle);
+        y += block.h + gap;
+        return block;
+      });
+      items = [...items, ...blocks];
+      selection = new Set(asBullets ? [] : blocks.map(item => item.id));
+    }
+    if (items !== board.items) commitItems(items);
+    else render();
+  }
+  input.addEventListener('input', sizeInput);
+  input.addEventListener('paste', event => {
+    const table = readClipboardTable(event.clipboardData);
+    if (table) {
+      event.preventDefault();
+      finish(false, [], table);
+      canvas.focus();
+      return;
+    }
+    if (!pasteMode) return;
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    const rows = pasteMode === 'LS'
+      ? text.split(/\r\n|\r|\n/).filter(line => line.trim()).map(line => ({ text: line, depth: 0, marked: false }))
+      : listPasteRows(text, event.clipboardData?.getData('text/html'));
+    if (rows.length < 2) return;
+    event.preventDefault();
+    if (pasteMode === 'LS' || pasteMode === 'LSP') {
+      finish(false, rows);
+      canvas.focus();
+      return;
+    }
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const prefix = start && input.value[start - 1] !== '\n' ? '\n' : '';
+    const suffix = end < input.value.length && input.value[end] !== '\n' ? '\n' : '';
+    const bullets = rows.map(row => '    '.repeat(row.depth) + (row.marked ? '• ' : '') + row.text).join('\n');
+    input.setRangeText(prefix + bullets + suffix, start, end, 'end');
+    sizeInput();
+  });
+  editor.addEventListener('focusout', event => {
+    if (textEditor?.input === input && !editor.contains(event.relatedTarget)) finish(false);
+  });
+  editor.addEventListener('keydown', event => {
+    if (event.key === 'Escape' || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
+      event.preventDefault();
+      finish(event.key === 'Escape');
+      canvas.focus();
+    }
+  });
+  textEditor = { input, id: existing?.id };
+  canvas.append(editor);
+  sizeInput();
+  render();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function removeSelected() {
+  const remaining = board.items.filter(item => !selection.has(item.id));
+  selection.clear();
+  commitItems(remaining);
+}
+function pasteItems(items) {
+  const groupIds = new Map();
+  const listIds = new Map();
+  const tableIds = new Map();
+  const ids = new Map(items.map(item => [item.id, crypto.randomUUID()]));
+  const copies = items.map(item => {
+    let group;
+    if (item.group) {
+      if (!groupIds.has(item.group)) groupIds.set(item.group, crypto.randomUUID());
+      group = groupIds.get(item.group);
+    }
+    if (item.listId && !listIds.has(item.listId)) listIds.set(item.listId, crypto.randomUUID());
+    if (item.tableId && !tableIds.has(item.tableId)) tableIds.set(item.tableId, crypto.randomUUID());
+    return {
+      ...item, id: ids.get(item.id), labelFor: ids.get(item.labelFor), listId: listIds.get(item.listId),
+      tableId: tableIds.get(item.tableId), group, x: item.x + 20, y: item.y + 20,
+    };
+  });
+  tool = 'select';
+  selection = new Set(copies.map(item => item.id));
+  commitItems([...board.items, ...copies]);
+  return copies;
+}
+function layer(front) {
+  const selected = board.items.filter(item => selection.has(item.id));
+  const other = board.items.filter(item => !selection.has(item.id));
+  commitItems(front ? [...other, ...selected] : [...selected, ...other]);
+}
+function setGroup(group) {
+  if (selection.size < 2) return;
+  commitItems(board.items.map(item => selection.has(item.id) ? { ...item, group } : item));
+}
+function moveSelection(key, amount) {
+  const dx = key === 'ArrowLeft' ? -amount : key === 'ArrowRight' ? amount : 0;
+  const dy = key === 'ArrowUp' ? -amount : key === 'ArrowDown' ? amount : 0;
+  commitItems(board.items.map(item => selection.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item));
+}
+
+function centerPoint() {
+  return worldPoint({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
+}
+async function insertImage(file, location = centerPoint(), center = true) {
+  try {
+    const reader = new FileReader();
+    const src = await new Promise((resolve, reject) => {
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    if (!imageSource.test(src)) throw new Error();
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    const scale = Math.min(1, 440 / Math.max(image.naturalWidth, image.naturalHeight));
+    const w = image.naturalWidth * scale;
+    const h = image.naturalHeight * scale;
+    const item = make('image', { x: location.x - (center ? w / 2 : 0), y: location.y - (center ? h / 2 : 0), w, h, src });
+    tool = 'select';
+    selection = new Set([item.id]);
+    commitItems([...board.items, item]);
+  } catch {
+    notify('Could not open this image.');
+  }
+}
+$('image-file').addEventListener('change', event => {
+  const file = event.target.files[0];
+  if (file) insertImage(file);
+  event.target.value = '';
+});
+$('board-file').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    const next = readBoard(JSON.parse(await file.text()));
+    selection.clear();
+    tool = 'select';
+    commit(next);
+    fit();
+  } catch (error) {
+    notify(error instanceof SyntaxError ? 'This board file could not be read.' : error.message);
+  }
+});
+canvas.addEventListener('dragover', event => {
+  if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+});
+canvas.addEventListener('drop', event => {
+  event.preventDefault();
+  const item = [...event.dataTransfer.files].find(file => file.type.startsWith('image/'));
+  if (item) insertImage(item, worldPoint(screenPoint(event)), false);
+});
+
+function download(blob, extension) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = (board.title.trim().replace(/[^\p{L}\p{N} _-]/gu, '-').trim() || 'board') + '.' + extension;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function exportImage(format) {
+  const blob = new Blob([exportSVG(board.items)], { type: 'image/svg+xml;charset=utf-8' });
+  if (format === 'svg') {
+    download(blob, 'svg');
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const raster = document.createElement('canvas');
+    const ratio = Math.min(2, 4096 / Math.max(image.naturalWidth, image.naturalHeight));
+    raster.width = Math.max(1, Math.round(image.naturalWidth * ratio));
+    raster.height = Math.max(1, Math.round(image.naturalHeight * ratio));
+    raster.getContext('2d').drawImage(image, 0, 0, raster.width, raster.height);
+    const png = await new Promise(resolve => raster.toBlob(resolve));
+    if (!png) throw new Error();
+    download(png, 'png');
+  } catch {
+    notify('Could not export this board as PNG.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const menus = [[$('file-menu-button'), $('file-menu')], [$('export-button'), $('export-menu')]];
+function closeMenus() {
+  for (const [button, menu] of menus) {
+    menu.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+}
+for (const [button, menu] of menus) {
+  button.addEventListener('click', () => {
+    const open = menu.hidden;
+    closeMenus();
+    menu.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+    if (open) menu.querySelector('button').focus();
+  });
+}
+document.addEventListener('pointerdown', event => {
+  if (!menus.some(([button, menu]) => button.contains(event.target) || menu.contains(event.target))) closeMenus();
+});
+document.addEventListener('click', event => {
+  const action = event.target.closest('[data-action]')?.dataset.action;
+  if (!action) return;
+  const menuTrigger = menus.find(([, menu]) => !menu.hidden)?.[0];
+  closeMenus();
+  menuTrigger?.focus();
+  const actions = {
+    new() {
+      selection.clear();
+      tool = 'select';
+      commit({ ...board, title: 'Untitled board', items: [] });
+      fit();
+    },
+    open: () => $('board-file').click(),
+    image: () => $('image-file').click(),
+    grid: () => commit({ ...board, grid: !board.grid }),
+    save: () => download(new Blob([JSON.stringify(board, null, 2)], { type: 'application/json' }), 'fieldnote'),
+    svg: () => exportImage('svg'),
+    png: () => exportImage('png'),
+    duplicate: () => pasteItems(board.items.filter(item => selection.has(item.id))),
+    front: () => layer(true),
+    back: () => layer(false),
+    delete: removeSelected,
+  };
+  actions[action]?.();
+});
+$('title').addEventListener('change', event => {
+  const title = event.target.value.trim() || 'Untitled board';
+  if (title !== board.title) commit({ ...board, title });
+  event.target.value = title;
+});
+$('title').addEventListener('keydown', event => { if (event.key === 'Enter') event.target.blur(); });
+$('undo').addEventListener('click', () => history('undo'));
+$('redo').addEventListener('click', () => history('redo'));
+$('zoom-in').addEventListener('click', () => zoom(view.scale * 1.25));
+$('zoom-out').addEventListener('click', () => zoom(view.scale / 1.25));
+$('zoom-level').addEventListener('click', () => zoom(1));
+$('fit').addEventListener('click', () => fit(true));
+const help = $('help-dialog');
+$('help').addEventListener('click', () => help.showModal());
+const keyRows = [
+  ...toolGroups.flat().map(([, name, key]) => [name, key]),
+  ['Pan temporarily', 'Space + drag'], ['Undo / redo', 'Ctrl/⌘ Z / Shift Z'],
+  ['Duplicate', 'Ctrl/⌘ D'], ['Group / ungroup', 'Ctrl/⌘ G / Shift G'],
+  ['Select everything', 'Ctrl/⌘ A'], ['Delete selection', 'Backspace / Delete'],
+  ['Add or edit text', 'Double-click'], ['Finish editing text', 'Ctrl/⌘ Enter'], ['Zoom to fit', '1'],
+];
+for (const [label, keys] of keyRows) {
+  const dt = document.createElement('dt');
+  const dd = document.createElement('dd');
+  const kbd = document.createElement('kbd');
+  dt.textContent = label;
+  kbd.textContent = keys;
+  dd.append(kbd);
+  $('shortcuts').append(dt, dd);
+}
+function isEditing(target) {
+  return Boolean(target.closest?.('input, textarea, select, .text-editor, [contenteditable="true"]'));
+}
+document.addEventListener('keydown', event => {
+  if (event.defaultPrevented || isEditing(event.target) || help.open) return;
+  lastCanvasClick = null;
+  const key = event.key.toLowerCase();
+  const modifier = event.metaKey || event.ctrlKey;
+  if (event.key === 'Escape') {
+    if (gesture) endGesture(true);
+    const open = menus.find(([, menu]) => !menu.hidden);
+    closeMenus();
+    if (open) open[0].focus();
+    tool = 'select';
+    selection.clear();
+    render();
+    return;
+  }
+  if (gesture) return;
+  if (modifier) {
+    if (key === 'z' || key === 'y') history(event.shiftKey || key === 'y' ? 'redo' : 'undo');
+    else if (key === 'a') {
+      tool = 'select';
+      selection = new Set(board.items.map(item => item.id));
+      render();
+    } else if (key === 'd' && selection.size) pasteItems(board.items.filter(item => selection.has(item.id)));
+    else if (key === 'g' && selection.size) setGroup(event.shiftKey ? undefined : crypto.randomUUID());
+    else if (key === 's') download(new Blob([JSON.stringify(board, null, 2)], { type: 'application/json' }), 'fieldnote');
+    else return;
+  } else if (event.code === 'Space' && !event.target.closest?.('button')) {
+    spaceHeld = true;
+    canvas.dataset.tool = 'hand';
+  } else if (key === 'delete' || key === 'backspace') {
+    if (selection.size) removeSelected();
+  } else if (event.key.startsWith('Arrow') && selection.size) {
+    moveSelection(event.key, event.shiftKey ? 10 : 1);
+  } else if (key === '+' || key === '=') zoom(view.scale * 1.25);
+  else if (key === '-') zoom(view.scale / 1.25);
+  else if (key === '0') zoom(1);
+  else if (key === '1') fit(true);
+  else if (shortcuts.has(key) && !event.altKey && !event.repeat) chooseTool(shortcuts.get(key));
+  else return;
+  event.preventDefault();
+});
+function releaseSpace() {
+  spaceHeld = false;
+  canvas.dataset.tool = tool;
+}
+document.addEventListener('keyup', event => { if (event.code === 'Space') releaseSpace(); });
+window.addEventListener('blur', releaseSpace);
+for (const operation of ['copy', 'cut']) {
+  document.addEventListener(operation, event => {
+    if (isEditing(event.target) || !selection.size || help.open || gesture) return;
+    copyBuffer = board.items.filter(item => selection.has(item.id));
+    event.clipboardData?.setData('text/plain', JSON.stringify({ format: 'fieldnote', version: 1, items: copyBuffer }));
+    if (operation === 'cut') removeSelected();
+    event.preventDefault();
+  });
+}
+document.addEventListener('paste', event => {
+  if (event.defaultPrevented || isEditing(event.target) || help.open || gesture) return;
+  const table = readClipboardTable(event.clipboardData);
+  if (table) {
+    const at = centerPoint();
+    const cells = tableElements(table, 0, 0);
+    const box = bounds(cells);
+    const centered = cells.map(item => ({ ...item, x: item.x + at.x - box.w / 2, y: item.y + at.y - box.h / 2 }));
+    tool = 'select';
+    selection = new Set(centered.map(item => item.id));
+    commitItems([...board.items, ...centered]);
+    event.preventDefault();
+    return;
+  }
+  const image = [...(event.clipboardData?.files ?? [])].find(file => file.type.startsWith('image/'));
+  if (image) {
+    event.preventDefault();
+    insertImage(image);
+    return;
+  }
+  const text = event.clipboardData?.getData('text/plain');
+  if (!text) {
+    if (copyBuffer.length) copyBuffer = pasteItems(copyBuffer);
+    return;
+  }
+  try {
+    const pasted = readBoard(JSON.parse(text));
+    if (pasted.items.length) pasteItems(pasted.items);
+  } catch {
+    const at = centerPoint();
+    const item = textElement(text, at.x, at.y, {}, style);
+    tool = 'select';
+    selection = new Set([item.id]);
+    commitItems([...board.items, item]);
+  }
+  event.preventDefault();
+});
+
+buildStyles();
+fit();
+persist();
+
+let canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
+new ResizeObserver(() => {
+  const next = { w: canvas.clientWidth, h: canvas.clientHeight };
+  if (!textEditor && !gesture) {
+    view.x += (next.w - canvasSize.w) / 2;
+    view.y += (next.h - canvasSize.h) / 2;
+    applyView();
+  }
+  canvasSize = next;
+}).observe(canvas);

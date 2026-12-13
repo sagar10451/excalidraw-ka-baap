@@ -1,0 +1,567 @@
+export const svgNS = 'http://www.w3.org/2000/svg';
+export const font = 'Avenir Next, Avenir, Segoe UI, system-ui, sans-serif';
+export const defaultStyle = { stroke: '#223b30', fill: 'none', width: 2, pattern: 'solid', opacity: 100 };
+export const types = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freehand', 'text', 'image', 'table-cell'];
+export const pointTypes = new Set(['arrow', 'line', 'freehand']);
+export const labelTypes = new Set(['rectangle', 'diamond', 'ellipse', 'arrow']);
+const listStyles = new Set(['none', 'bullets', 'numbers', 'letters']);
+const bulletPrefix = /^([ \t]*)•[ \t]+/;
+const sourceMarker = /^(?:[-+*•▪◦‣∙●○–—]|\d+[.)]|[a-z][.)])[ \t\u00a0]+/i;
+const htmlBlocks = new Set(['ADDRESS', 'ARTICLE', 'BLOCKQUOTE', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'P', 'PRE', 'SECTION']);
+export const imageSource = /^data:image\/(?:png|jpeg|webp|gif|avif|bmp);base64,[a-z0-9+/]+=*$/i;
+
+export function svg(tag, attrs = {}, content) {
+  const node = document.createElementNS(svgNS, tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+export function make(type, properties = {}, style = defaultStyle) {
+  return {
+    id: crypto.randomUUID(), type, x: 0, y: 0, w: 0, h: 0,
+    ...style, ...properties,
+  };
+}
+
+const textMetrics = document.createElement('canvas').getContext('2d');
+export function measureText(text, size = 24, weight = 500) {
+  textMetrics.font = weight + ' ' + size + 'px ' + font;
+  const lines = text.split('\n');
+  return {
+    w: lines.reduce((max, line) => Math.max(max, textMetrics.measureText(line).width), 1),
+    h: Math.max(1, lines.length) * size * 1.25,
+  };
+}
+
+export function textElement(text, x, y, props = {}, style = defaultStyle) {
+  const { size = 24, weight = 500 } = props;
+  return sizeTextItem(make('text', { text, x, y, size, weight, ...props }, style));
+}
+
+export function listStyleOf(item) {
+  if (item?.type !== 'text') return null;
+  if (item.listId || item.text.split('\n').some(line => bulletPrefix.test(line))) {
+    return item.listStyle ?? 'bullets';
+  }
+  return null;
+}
+
+function listMarker(style, index) {
+  if (style === 'none') return '';
+  if (style === 'bullets') return '• ';
+  if (style === 'numbers') return (index + 1) + '. ';
+  let letters = '';
+  for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+    letters = String.fromCharCode(65 + (value - 1) % 26) + letters;
+  }
+  return letters + '. ';
+}
+
+function nextListOrdinal(counters, depth) {
+  for (const level of counters.keys()) {
+    if (level > depth) counters.delete(level);
+  }
+  const ordinal = (counters.get(depth) ?? -1) + 1;
+  counters.set(depth, ordinal);
+  return ordinal;
+}
+
+function htmlOutline(html) {
+  if (!html) return [];
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  if (!template.content.querySelector('li')) return [];
+  const rows = [];
+  let pending = '';
+  function flush(item) {
+    const text = pending.trim();
+    pending = '';
+    if (!text) return;
+    rows.push({ text, depth: item?.depth ?? 0, marked: Boolean(item && !item.emitted) });
+    if (item) item.emitted = true;
+  }
+  function walk(node, depth = 0, item = null) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      pending += node.textContent.replace(/\s+/g, ' ');
+      return;
+    }
+    const tag = node.tagName;
+    if (['SCRIPT', 'STYLE', 'HEAD', 'NOSCRIPT', 'TEMPLATE'].includes(tag)) return;
+    if (tag === 'BR') {
+      flush(item);
+      return;
+    }
+    if (tag === 'UL' || tag === 'OL') {
+      flush(item);
+      for (const child of node.children) walk(child, depth + 1);
+      return;
+    }
+    if (tag === 'LI') {
+      flush(item);
+      const entry = { depth, emitted: false };
+      for (const child of node.childNodes) walk(child, depth, entry);
+      flush(entry);
+      return;
+    }
+    if (htmlBlocks.has(tag)) flush(item);
+    for (const child of node.childNodes) walk(child, depth, item);
+    if (htmlBlocks.has(tag)) flush(item);
+  }
+  walk(template.content);
+  flush(null);
+  if (!rows.some(row => row.marked)) return [];
+  const initialDepth = rows.reduce((min, row) => Math.min(min, row.depth), Infinity);
+  return rows.map(row => ({ ...row, depth: row.depth - initialDepth }));
+}
+
+export function listPasteRows(text, html) {
+  const rich = htmlOutline(html);
+  if (rich.length) return rich;
+  const rows = text.split(/\r\n|\r|\n/).filter(line => line.trim()).map(line => {
+    const leading = /^[ \t\u00a0]*/.exec(line)[0];
+    const raw = line.trim();
+    const marker = sourceMarker.exec(raw)?.[0];
+    return { raw, marker, indent: leading.replace(/\t/g, '    ').length };
+  });
+  if (!rows.length) return [];
+  const explicit = rows.some(row => row.marker);
+  const first = rows[0];
+  const outlineHeading = /^-[ \t\u00a0]/.test(first.raw) && rows.length > 1
+    && rows.slice(1).every(row => row.marker && row.indent > first.indent);
+  const levels = [rows.reduce((min, row) => Math.min(min, row.indent), Infinity)];
+  return rows.map(({ raw, marker, indent }, index) => {
+    while (levels.at(-1) > indent) levels.pop();
+    if (indent > levels.at(-1)) levels.push(indent);
+    const marked = (!explicit || Boolean(marker)) && !(outlineHeading && index === 0);
+    return { text: marked && marker ? raw.slice(marker.length) : raw, depth: levels.length - 1, marked };
+  });
+}
+
+function plainTableCell(text, header = false) {
+  return { text, header, rowSpan: 1, colSpan: 1 };
+}
+
+function clipboardTitle(text) {
+  return text.trim().replace(/^#{1,6}[ \t]+/, '').replace(/^\*\*([^\n]+)\*\*$/, '$1');
+}
+
+function htmlCellText(cell) {
+  const content = cell.cloneNode(true);
+  for (const node of content.querySelectorAll('table, script, style, noscript, template')) node.remove();
+  for (const node of content.querySelectorAll('br')) node.replaceWith('\n');
+  for (const node of content.querySelectorAll('div, p')) node.after('\n');
+  return content.textContent.trim().replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n');
+}
+
+function htmlTable(html) {
+  if (!html) return null;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  for (const table of template.content.querySelectorAll('table')) {
+    const rows = Array.from(table.rows, row => Array.from(row.cells, cell => ({
+      text: htmlCellText(cell), header: cell.tagName === 'TH' || row.parentElement?.tagName === 'THEAD',
+      rowSpan: Math.min(cell.rowSpan || 1, table.rows.length), colSpan: Math.min(cell.colSpan, 100),
+    })));
+    if (!rows.some(row => row.some(cell => cell.text))) continue;
+    const heading = [...template.content.querySelectorAll('h1, h2, h3, h4, h5, h6')]
+      .findLast(node => !node.closest('table') && (node.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const title = table.caption ?? heading;
+    return { title: title ? htmlCellText(title) : '', rows };
+  }
+  return null;
+}
+
+function markdownRow(line) {
+  const content = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '');
+  return content.split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
+}
+
+function clipboardTextTable(text) {
+  const lines = text.trim().split(/\r\n|\r|\n/);
+  for (let index = 1; index < lines.length; index++) {
+    if (!lines[index].includes('|')) continue;
+    const rule = markdownRow(lines[index]);
+    const header = markdownRow(lines[index - 1]);
+    if (rule.length < 2 || header.length !== rule.length || !rule.every(cell => /^:?-+:?$/.test(cell))) continue;
+    const rows = [header.map(cell => plainTableCell(cell, true))];
+    for (const line of lines.slice(index + 1)) {
+      if (!line.includes('|')) break;
+      const row = markdownRow(line);
+      if (row.length !== rule.length) break;
+      rows.push(row.map(cell => plainTableCell(cell)));
+    }
+    const title = lines.slice(0, index - 1).findLast(line => /^#{1,6}\s/.test(line));
+    return { title: title ? clipboardTitle(title) : '', rows };
+  }
+
+  const delimited = text.replace(/(?:\r\n|\r|\n)+$/, '').split(/\r\n|\r|\n/).map(line => line.split('\t'));
+  if (delimited.length > 1 && delimited[0].length > 1 && delimited.every(row => row.length === delimited[0].length)) {
+    return { title: '', rows: delimited.map((row, index) => row.map(cell => plainTableCell(cell, index === 0))) };
+  }
+
+  // Some copied history tables serialize each cell after an empty Markdown table.
+  const [heading, ...values] = text.split(/^[ \t]*\|[ \t]*\|[ \t]*\r?\n[ \t]*\|[ \t]*-+[ \t]*\|[ \t]*$/m);
+  const cells = values.map(value => value.trim());
+  const isYear = value => /^\d{3,4}$/.test(value);
+  const columns = cells.findIndex(isYear);
+  if (/^year$/i.test(cells[0] ?? '') && columns > 1 && cells.length >= 3 * columns && cells.length % columns === 0
+    && cells.every((cell, index) => cell && !/[\r\n]/.test(cell) && (index < columns || index % columns !== 0 || isYear(cell)))) {
+    const rows = [];
+    for (let offset = 0; offset < cells.length; offset += columns) {
+      rows.push(cells.slice(offset, offset + columns).map(cell => plainTableCell(cell, offset === 0)));
+    }
+    return { title: clipboardTitle(heading), rows };
+  }
+  return null;
+}
+
+export function readClipboardTable(clipboard) {
+  return htmlTable(clipboard?.getData('text/html')) ?? clipboardTextTable(clipboard?.getData('text/plain') ?? '');
+}
+
+function formattedText(item) {
+  const style = item.listStyle ?? 'bullets';
+  if (item.listId) return listMarker(style, item.listOrdinal ?? item.listOrder) + item.text;
+  if (style === 'bullets') return item.text;
+  const counters = new Map();
+  return item.text.split('\n').map(line => line.replace(bulletPrefix, (_, indent) =>
+    indent + listMarker(style, nextListOrdinal(counters, indent.length)))).join('\n');
+}
+
+export function sizeTextItem(item) {
+  return { ...item, ...measureText(formattedText(item), item.size, item.weight) };
+}
+
+export function compactListOrder(items) {
+  const lists = new Map();
+  for (const item of items) {
+    if (!item.listId) continue;
+    if (!lists.has(item.listId)) lists.set(item.listId, []);
+    lists.get(item.listId).push(item);
+  }
+  const changed = new Map();
+  for (const list of lists.values()) {
+    list.sort((a, b) => a.listOrder - b.listOrder);
+    const counters = new Map();
+    list.forEach((item, index) => {
+      const ordinal = nextListOrdinal(counters, item.listDepth ?? 0);
+      if (item.listOrder !== index || (item.listOrdinal ?? item.listOrder) !== ordinal) {
+        changed.set(item.id, sizeTextItem({ ...item, listOrder: index, listOrdinal: ordinal }));
+      }
+    });
+  }
+  return changed.size ? items.map(item => changed.get(item.id) ?? item) : items;
+}
+
+export function labelCenter(container) {
+  if (container.type !== 'arrow') {
+    return { x: container.x + container.w / 2, y: container.y + container.h / 2 };
+  }
+  const lengths = container.points.slice(1).map(([x, y], index) => {
+    const [previousX, previousY] = container.points[index];
+    return Math.hypot(x - previousX, y - previousY);
+  });
+  let remaining = lengths.reduce((sum, length) => sum + length, 0) / 2;
+  for (const [index, length] of lengths.entries()) {
+    if (length && remaining <= length) {
+      const [x, y] = container.points[index];
+      const [endX, endY] = container.points[index + 1];
+      const fraction = remaining / length;
+      return { x: container.x + x + (endX - x) * fraction, y: container.y + y + (endY - y) * fraction };
+    }
+    remaining -= length;
+  }
+  const [x, y] = container.points[0];
+  return { x: container.x + x, y: container.y + y };
+}
+
+export function positionLabel(label, container) {
+  const { x, y } = labelCenter(container);
+  return { ...label, x: x - label.w / 2, y: y - label.h / 2 };
+}
+
+function wrapCell(cell, width) {
+  const measure = text => measureText(text, cell.size, cell.weight).w;
+  return cell.text.split('\n').flatMap(paragraph => {
+    const lines = [];
+    let line = '';
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const next = line ? line + ' ' + word : word;
+      if (measure(next) <= width) {
+        line = next;
+        continue;
+      }
+      if (line) lines.push(line);
+      line = '';
+      if (measure(word) <= width) {
+        line = word;
+        continue;
+      }
+      for (const character of word) {
+        if (line && measure(line + character) > width) {
+          lines.push(line);
+          line = '';
+        }
+        line += character;
+      }
+    }
+    lines.push(line);
+    return lines;
+  });
+}
+
+function padCell(cell) {
+  return { x: cell.size * .65, y: cell.size * .45 };
+}
+
+function spanSize(sizes, start, length) {
+  return sizes.slice(start, start + length).reduce((sum, size) => sum + size, 0);
+}
+
+function extendSpan(sizes, start, length, target) {
+  const deficit = target - spanSize(sizes, start, length);
+  if (deficit <= 0) return;
+  for (let index = start; index < start + length; index++) sizes[index] += deficit / length;
+}
+
+function layoutCells(cells, x, y) {
+  const size = cells[0].size;
+  const columns = Array(Math.max(...cells.map(cell => cell.column + cell.colSpan))).fill(size * 4);
+  const rows = Array(Math.max(...cells.map(cell => cell.row + cell.rowSpan))).fill(size * 2.15);
+  for (const cell of cells) {
+    const ideal = measureText(cell.text, cell.size, cell.weight).w + padCell(cell).x * 2;
+    extendSpan(columns, cell.column, cell.colSpan, Math.min(ideal, cell.size * 18 * cell.colSpan));
+  }
+  for (const cell of cells) {
+    const padding = padCell(cell);
+    const width = spanSize(columns, cell.column, cell.colSpan) - padding.x * 2;
+    extendSpan(rows, cell.row, cell.rowSpan, wrapCell(cell, width).length * cell.size * 1.25 + padding.y * 2);
+  }
+  return cells.map(cell => ({
+    ...cell, x: x + spanSize(columns, 0, cell.column), y: y + spanSize(rows, 0, cell.row),
+    w: spanSize(columns, cell.column, cell.colSpan), h: spanSize(rows, cell.row, cell.rowSpan),
+  }));
+}
+
+export function tableElements(table, x, y) {
+  const tableId = crypto.randomUUID();
+  const occupied = table.rows.map(() => new Set());
+  const cells = [];
+  table.rows.forEach((row, rowIndex) => {
+    let column = 0;
+    for (const cell of row) {
+      const { colSpan } = cell;
+      const rowSpan = Math.min(cell.rowSpan, table.rows.length - rowIndex);
+      while (Array.from({ length: colSpan }, (_, index) => column + index).some(index => occupied[rowIndex].has(index))) column++;
+      for (let r = rowIndex; r < rowIndex + rowSpan; r++) {
+        for (let c = column; c < column + colSpan; c++) occupied[r].add(c);
+      }
+      cells.push(make('table-cell', {
+        ...cell, row: rowIndex, column, rowSpan, tableId, size: 18, weight: cell.header ? 700 : 500,
+        fill: cell.header ? '#e0eddf' : '#ffffff', stroke: '#9eb5a7', width: 1,
+      }));
+      column += colSpan;
+    }
+  });
+  const title = table.title ? textElement(table.title, x, y, { tableId, size: 25, weight: 750 }) : null;
+  const contents = layoutCells(cells, x, title ? y + title.h + 9 : y);
+  return title ? [title, ...contents] : contents;
+}
+
+export function updateTableCell(items, cell, text) {
+  const cells = items.filter(item => item.tableId === cell.tableId && item.type === 'table-cell');
+  const { x, y } = bounds(cells);
+  const updated = layoutCells(cells.map(item => item.id === cell.id ? { ...item, text } : item), x, y);
+  const byId = new Map(updated.map(item => [item.id, item]));
+  return items.map(item => byId.get(item.id) ?? item);
+}
+
+export function renderElement(item, interactive = false) {
+  const { x, y, w, h, fill, stroke, width, pattern, opacity } = item;
+  const attrs = {
+    fill, stroke, 'stroke-width': width, opacity: opacity / 100,
+    'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+  };
+  if (pattern !== 'solid') attrs['stroke-dasharray'] = pattern === 'dashed' ? width * 4 + ' ' + width * 3 : '1 ' + width * 3;
+  const group = svg('g', interactive ? { 'data-id': item.id } : {});
+  let shape;
+  switch (item.type) {
+    case 'rectangle':
+      shape = svg('rect', { x, y, width: w, height: h, rx: item.radius ?? 7, ...attrs });
+      break;
+    case 'ellipse':
+      shape = svg('ellipse', { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, ...attrs });
+      break;
+    case 'diamond':
+      shape = svg('polygon', { points: [[x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]].join(' '), ...attrs });
+      break;
+    case 'arrow':
+    case 'line':
+    case 'freehand': {
+      const points = item.points.map(([dx, dy]) => [x + dx, y + dy]);
+      const path = points.length === 1 ? [points[0], [points[0][0] + 0.01, points[0][1]]] : points;
+      if (interactive) group.append(svg('polyline', { points: path.join(' '), fill: 'none', stroke: 'transparent', 'stroke-width': Math.max(12, width + 8) }));
+      shape = svg('polyline', { points: path.join(' '), ...attrs, fill: 'none' });
+      if (item.type === 'arrow' && points.length > 1) {
+        const tip = points.at(-1);
+        const prev = points.slice(0, -1).findLast(([px, py]) => px !== tip[0] || py !== tip[1]);
+        if (prev) {
+          const angle = Math.atan2(tip[1] - prev[1], tip[0] - prev[0]);
+          const length = Math.min(Math.max(9, width * 4), Math.hypot(tip[0] - prev[0], tip[1] - prev[1]) * .8);
+          const ends = [-.48, .48].map(delta => [tip[0] - length * Math.cos(angle + delta), tip[1] - length * Math.sin(angle + delta)]);
+          group.append(svg('polyline', { points: [ends[0], tip, ends[1]].join(' '), ...attrs, fill: 'none', 'stroke-dasharray': 'none' }));
+        }
+      }
+      break;
+    }
+    case 'text':
+      if (interactive) group.append(svg('rect', { x, y, width: w, height: h, fill: 'transparent' }));
+      const textX = item.labelFor ? x + w / 2 : x;
+      shape = svg('text', {
+        x: textX, y: y + item.size, fill: stroke, 'font-family': font, 'font-size': item.size,
+        'font-weight': item.weight, opacity: opacity / 100, 'xml:space': 'preserve', style: 'white-space: pre',
+        'text-anchor': item.labelFor ? 'middle' : 'start',
+      });
+      if (item.labelBackdrop === true) {
+        shape.setAttribute('stroke', '#f7f8f4');
+        shape.setAttribute('stroke-width', '4');
+        shape.setAttribute('paint-order', 'stroke');
+      }
+      formattedText(item).split('\n').forEach((line, index) => {
+        shape.append(svg('tspan', { x: textX, y: y + item.size + index * item.size * 1.25 }, line));
+      });
+      break;
+    case 'image':
+      shape = svg('image', { x, y, width: w, height: h, href: item.src, opacity: opacity / 100, preserveAspectRatio: 'none' });
+      break;
+    case 'table-cell': {
+      shape = svg('rect', { x, y, width: w, height: h, ...attrs, 'pointer-events': 'all' });
+      const padding = padCell(item);
+      const lines = wrapCell(item, w - 2 * padding.x);
+      const text = svg('text', {
+        fill: defaultStyle.stroke, 'font-family': font, 'font-size': item.size, 'font-weight': item.weight,
+        opacity: opacity / 100, style: 'white-space: pre',
+      });
+      lines.forEach((line, index) => {
+        text.append(svg('tspan', { x: x + padding.x, y: y + padding.y + item.size * (1 + index * 1.25) }, line));
+      });
+      group.append(text);
+      break;
+    }
+  }
+  if (interactive && ['rectangle', 'ellipse', 'diamond'].includes(item.type)) shape.setAttribute('pointer-events', 'all');
+  group.prepend(shape);
+  return group;
+}
+
+export function bounds(items) {
+  if (!items.length) return null;
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const item of items) {
+    if (pointTypes.has(item.type)) {
+      for (const [dx, dy] of item.points) {
+        left = Math.min(left, item.x + dx);
+        top = Math.min(top, item.y + dy);
+        right = Math.max(right, item.x + dx);
+        bottom = Math.max(bottom, item.y + dy);
+      }
+    } else {
+      left = Math.min(left, item.x);
+      top = Math.min(top, item.y);
+      right = Math.max(right, item.x + item.w);
+      bottom = Math.max(bottom, item.y + item.h);
+    }
+  }
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+export function exportSVG(items) {
+  const { x, y, w, h } = bounds(items) ?? { x: 0, y: 0, w: 640, h: 400 };
+  const root = svg('svg', { viewBox: [x - 24, y - 24, w + 48, h + 48].join(' '), width: w + 48, height: h + 48 });
+  root.append(svg('rect', { x: x - 24, y: y - 24, width: w + 48, height: h + 48, fill: '#ffffff' }));
+  for (const item of items) root.append(renderElement(item));
+  return new XMLSerializer().serializeToString(root);
+}
+
+export function readBoard(raw) {
+  if (raw?.format !== 'fieldnote' || raw.version !== 1 || !Array.isArray(raw.items)) {
+    throw new Error('Choose a Fieldnote board file.');
+  }
+  const color = /^(?:none|#[0-9a-f]{6})$/i;
+  const number = value => Number.isFinite(value) && Math.abs(value) <= 1e7;
+  const pair = point => Array.isArray(point) && point.length === 2 && point.every(number);
+  const ids = new Set();
+  const containers = new Set();
+  for (const item of raw.items) {
+    if (!item || !types.includes(item.type) || typeof item.id !== 'string' || ids.has(item.id)
+      || ![item.x, item.y, item.w, item.h, item.width, item.opacity].every(number)
+      || item.w < 0 || item.h < 0 || item.width < 1 || item.width > 32 || item.opacity < 0 || item.opacity > 100
+      || !color.test(item.stroke) || !color.test(item.fill) || !['solid', 'dashed', 'dotted'].includes(item.pattern)
+      || (pointTypes.has(item.type) && (!Array.isArray(item.points) || !item.points.length || !item.points.every(pair)))
+      || (item.type === 'text' && (typeof item.text !== 'string' || !number(item.size) || item.size < 1 || !number(item.weight)))
+      || (item.listStyle !== undefined && (item.type !== 'text' || !listStyles.has(item.listStyle)))
+      || ((item.listId !== undefined || item.listOrder !== undefined)
+        && (item.type !== 'text' || typeof item.listId !== 'string' || !item.listId
+          || !Number.isSafeInteger(item.listOrder) || item.listOrder < 0))
+      || [item.listDepth, item.listOrdinal].some(value =>
+        value !== undefined && (!item.listId || !Number.isSafeInteger(value) || value < 0))
+      || (item.type === 'image' && (typeof item.src !== 'string' || !imageSource.test(item.src)))) {
+      throw new Error('This board file contains an invalid element.');
+    }
+    if ((item.tableId !== undefined && (typeof item.tableId !== 'string' || !item.tableId || !['text', 'table-cell'].includes(item.type)))
+      || (item.type === 'table-cell' && (!item.tableId || typeof item.text !== 'string' || !number(item.size) || item.size < 1
+        || !number(item.weight) || ![item.row, item.column, item.rowSpan, item.colSpan].every(value =>
+          Number.isSafeInteger(value) && value >= 0 && value <= 10000) || !item.rowSpan || !item.colSpan))) {
+      throw new Error('This board file contains an invalid table cell.');
+    }
+    ids.add(item.id);
+    if (labelTypes.has(item.type)) containers.add(item.id);
+  }
+  const labels = new Set();
+  for (const item of raw.items) {
+    if (item.labelFor === undefined) continue;
+    if (item.type !== 'text' || !containers.has(item.labelFor) || labels.has(item.labelFor)) {
+      throw new Error('This board file contains an invalid label.');
+    }
+    labels.add(item.labelFor);
+  }
+  return {
+    format: 'fieldnote', version: 1,
+    title: typeof raw.title === 'string' ? raw.title.slice(0, 80) || 'Untitled board' : 'Untitled board',
+    items: raw.items,
+    grid: raw.grid !== false,
+  };
+}
+
+export function starterBoard() {
+  const label = (text, x, y, props) => textElement(text, x, y, props);
+  const arrow = (x, y, points) => make('arrow', { x, y, points, stroke: '#668473', width: 1.8 });
+  const card = (x, y, w, h, fill, heading, subheading, stroke = '#719582') => {
+    const group = crypto.randomUUID();
+    return [
+      make('rectangle', { x, y, w, h, fill, stroke, group, radius: 13, width: 1.7 }),
+      label(heading, x + 18, y + 13, { group, size: 18, weight: 700 }),
+      label(subheading, x + 18, y + 40, { group, size: 12, stroke: '#486457' }),
+    ];
+  };
+  const intake = card(0, 142, 162, 79, '#e0eddf', 'New idea', 'Capture it early');
+  const review = card(226, 142, 162, 79, '#f6ead3', 'Review', 'Is it ready to try?', '#a18e61');
+  const build = card(495, 91, 181, 77, '#dcece5', 'Build a draft', 'Make the smallest version');
+  const park = card(495, 207, 181, 77, '#ede8f4', 'Park for later', 'Keep the idea handy', '#998aac');
+  return {
+    format: 'fieldnote', version: 1, title: 'Project kickoff', grid: true,
+    items: [
+      label('PROJECT KICKOFF', 0, 0, { size: 12, weight: 800, stroke: '#527a64' }),
+      label('From idea to first draft', 0, 25, { size: 37, weight: 750 }),
+      arrow(174, 181, [[0, 0], [40, 0]]),
+      arrow(400, 181, [[0, 0], [28, 0], [28, -51], [83, -51]]),
+      arrow(428, 181, [[0, 0], [0, 64], [55, 64]]),
+      ...intake, ...review, ...build, ...park,
+      label('Ready', 444, 106, { size: 12, weight: 650, stroke: '#527a64' }),
+      label('Later', 444, 221, { size: 12, weight: 650, stroke: '#527a64' }),
+      make('freehand', { x: 7, y: 266, points: [[0, 0], [2, 9], [8, 15], [17, 18], [27, 17], [38, 12], [47, 6]], stroke: '#648a72', width: 1.7 }),
+      label('Start with one good question.', 61, 269, { size: 17, weight: 550, stroke: '#527a64' }),
+    ],
+  };
+}

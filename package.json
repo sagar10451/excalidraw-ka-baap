@@ -1,0 +1,9 @@
+{
+  "name": "fieldnote-whiteboard",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node serve.mjs",
+    "check": "node --check serve.mjs && node --check board.js && node --check editor.js"
+  }
+}

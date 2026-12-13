@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f8f4">
+  <title>Fieldnote Whiteboard</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/editor.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span>fieldnote<span class="brand-period">.</span></span></div>
+    <div class="board-title">
+      <span id="board-icon" aria-hidden="true"></span>
+      <input id="title" aria-label="Board name" maxlength="80" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="header-actions">
+      <span id="save-status" role="status"></span>
+      <button id="file-menu-button" class="icon-button" aria-label="Board menu" title="Board menu" aria-expanded="false"></button>
+      <button id="export-button" class="export-button" aria-expanded="false"><span id="export-icon"></span>Export</button>
+      <div id="file-menu" class="popup" hidden>
+        <button data-action="new">New blank board</button>
+        <button data-action="open">Open board file…</button>
+        <button data-action="image">Insert image…</button>
+        <button data-action="grid" id="grid-menu-item">Hide grid</button>
+      </div>
+      <div id="export-menu" class="popup" hidden>
+        <button data-action="save">Save board file</button>
+        <button data-action="svg">Export as SVG</button>
+        <button data-action="png">Export as PNG</button>
+      </div>
+    </div>
+  </header>
+  <main class="workspace">
+    <nav class="tool-rail" aria-label="Drawing tools">
+      <div id="tools" class="tools"></div>
+      <div class="rail-bottom"><button id="help" class="tool-button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"></button></div>
+    </nav>
+    <section id="canvas" class="canvas" aria-label="Drawing canvas" tabindex="0">
+      <svg id="surface" xmlns="http://www.w3.org/2000/svg" aria-label="Whiteboard drawing">
+        <g id="viewport"><g id="elements"></g><g id="overlay"></g></g>
+      </svg>
+      <div id="empty" class="empty-state" hidden>
+        <div id="empty-icon" class="empty-icon"></div>
+        <strong>Start with a sketch</strong>
+        <span>Pick a tool and draw anywhere.</span>
+      </div>
+      <div id="board-controls" class="board-controls">
+        <div class="control-group">
+          <button id="undo" class="icon-button" aria-label="Undo" title="Undo (Ctrl/⌘ Z)"></button>
+          <button id="redo" class="icon-button" aria-label="Redo" title="Redo (Ctrl/⌘ Shift Z)"></button>
+        </div>
+        <div class="control-group zoom-group">
+          <button id="zoom-out" class="icon-button" aria-label="Zoom out" title="Zoom out"></button>
+          <button id="zoom-level" title="Reset zoom" aria-label="Reset zoom">100%</button>
+          <button id="zoom-in" class="icon-button" aria-label="Zoom in" title="Zoom in"></button>
+          <span class="control-divider"></span>
+          <button id="fit" class="icon-button" aria-label="Fit drawing" title="Fit drawing"></button>
+        </div>
+      </div>
+    </section>
+    <aside id="inspector" class="inspector" aria-label="Properties" hidden>
+      <div class="inspector-heading"><h1>Properties</h1><span id="properties-icon"></span></div>
+      <section id="list-properties" class="property" hidden>
+        <label class="property-label" for="list-style">List style</label>
+        <select id="list-style">
+          <option value="none">None</option>
+          <option value="bullets">Bullets (•)</option>
+          <option value="numbers">Numbers (1, 2, 3)</option>
+          <option value="letters">Letters (A, B, C)</option>
+        </select>
+      </section>
+      <div id="style-controls">
+        <section class="property"><h2>Stroke</h2><div id="stroke-colors" class="swatches" role="group" aria-label="Stroke color"></div></section>
+        <section class="property"><h2>Fill</h2><div id="fill-colors" class="swatches" role="group" aria-label="Fill color"></div></section>
+        <section class="property"><h2>Stroke width</h2><div id="width-controls" class="segmented" role="group" aria-label="Stroke width"></div></section>
+        <section class="property"><h2>Stroke style</h2><div id="pattern-controls" class="segmented" role="group" aria-label="Stroke style"></div></section>
+        <section class="property">
+          <div class="property-label"><label for="opacity">Opacity</label><output id="opacity-value" for="opacity"></output></div>
+          <input id="opacity" type="range" min="10" max="100" step="1" value="100">
+        </section>
+      </div>
+      <div class="selection" id="selection-actions" hidden>
+        <h2>Selection</h2>
+        <div class="selection-buttons">
+          <button data-action="duplicate" title="Duplicate" aria-label="Duplicate"></button>
+          <button data-action="front" title="Bring to front" aria-label="Bring to front"></button>
+          <button data-action="back" title="Send to back" aria-label="Send to back"></button>
+          <button data-action="delete" title="Delete" aria-label="Delete"></button>
+        </div>
+      </div>
+      <div class="inspector-footer"><span id="shortcut-icon"></span><span><kbd>Space</kbd> + drag to pan</span></div>
+    </aside>
+  </main>
+  <input type="file" id="board-file" accept=".fieldnote,.json,application/json" hidden>
+  <input type="file" id="image-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp" hidden>
+  <dialog id="help-dialog">
+    <div class="dialog-heading"><h2>Keyboard shortcuts</h2><form method="dialog"><button id="close-help" class="icon-button" aria-label="Close shortcuts"></button></form></div>
+    <dl id="shortcuts"></dl>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>
