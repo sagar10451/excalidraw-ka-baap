@@ -3,6 +3,7 @@ import {
   measureText, readBoard, exportSVG, starterBoard, imageSource, font, labelTypes,
   labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
   readClipboardTable, tableElements, updateTableCell,
+  minimumTextWidth, reflowTextItems,
 } from './board.js';
 
 const $ = id => document.getElementById(id);
@@ -258,14 +259,17 @@ function applyView() {
   canvas.style.backgroundPosition = (view.x % gridSize) + 'px ' + (view.y % gridSize) + 'px';
   $('zoom-level').textContent = Math.round(view.scale * 100) + '%';
 }
+function canWrapText(items) {
+  return items.length > 0 && items.every(item => item.type === 'text' && !item.labelFor && !item.tableId);
+}
 function renderOverlay() {
   selectionHit.replaceChildren();
   overlay.replaceChildren();
   const draft = gesture?.draft;
   if (draft) overlay.append(renderElement(draft));
   const area = gesture?.type === 'marquee' ? gesture.area : null;
-  const selected = bounds(board.items.filter(item => selection.has(item.id)));
-  const box = area ?? selected;
+  const selected = board.items.filter(item => selection.has(item.id));
+  const box = area ?? bounds(selected);
   if (!box) return;
   const scale = view.scale;
   const padding = area ? 0 : 5 / scale;
@@ -281,7 +285,7 @@ function renderOverlay() {
     'stroke-dasharray': area ? 'none' : [4 / scale, 2.5 / scale].join(' '),
   }));
   if (area || gesture?.type === 'move' || textEditor) return;
-  const selectedObjects = board.items.filter(item => selection.has(item.id) && !item.labelFor);
+  const selectedObjects = selected.filter(item => !item.labelFor);
   const onlyPoint = selectedObjects.length === 1 && ['line', 'arrow'].includes(selectedObjects[0].type)
     ? selectedObjects[0] : null;
   if (onlyPoint) {
@@ -304,6 +308,16 @@ function renderOverlay() {
       fill: 'white', stroke: '#44865b', 'stroke-width': 1.25 / scale, rx: 1 / scale,
       'data-handle': 'resize', 'data-x': edgeX, 'data-y': edgeY, style: 'cursor:' + cursor + '-resize',
     }));
+  }
+  if (canWrapText(selected)) {
+    const grip = svg('rect', {
+      x: box.x + box.w + padding - 4 / scale, y: box.y + box.h / 2 - 9 / scale,
+      width: 8 / scale, height: 18 / scale, rx: 3 / scale, fill: '#e3efe5',
+      stroke: '#44865b', 'stroke-width': 1.5 / scale,
+      'data-handle': 'text-width', 'aria-label': 'Drag to wrap text', style: 'cursor:ew-resize',
+    });
+    grip.append(svg('title', {}, 'Drag to wrap text'));
+    overlay.append(grip);
   }
 }
 function render() {
@@ -418,7 +432,12 @@ surface.addEventListener('pointerdown', event => {
       } else openText(at);
       return;
     }
-    if (handle) {
+    if (handle === 'text-width') {
+      const items = board.items.filter(other => selection.has(other.id));
+      const box = bounds(items);
+      const minimumRight = items.reduce((right, other) => Math.max(right, other.x + minimumTextWidth(other)), -Infinity);
+      capture(event, { type: 'text-width', at, previous, items, right: box.x + box.w, minimumRight });
+    } else if (handle) {
       capture(event, {
         type: handle, at, previous, box: bounds(board.items.filter(other => selection.has(other.id))),
         edgeX: Number(event.target.dataset.x), edgeY: Number(event.target.dataset.y), index: Number(event.target.dataset.index),
@@ -433,7 +452,11 @@ surface.addEventListener('pointerdown', event => {
         ids.forEach(id => selection.add(id));
         inspectedId = item.id;
         const panelWidth = parseFloat(getComputedStyle(canvas).getPropertyValue('--sidebar'));
-        $('inspector').classList.toggle('inspector-left', canvas.clientWidth - screen.x < panelWidth + 12);
+        const selected = board.items.filter(other => selection.has(other.id));
+        const right = canWrapText(selected)
+          ? selected.reduce((edge, other) => Math.max(edge, view.x + (other.x + other.w) * view.scale), screen.x)
+          : screen.x;
+        $('inspector').classList.toggle('inspector-left', canvas.clientWidth - right < panelWidth + 12);
         capture(event, { type: 'move', at, previous, click });
       }
     } else if (!event.shiftKey && event.target.hasAttribute('data-selection-move')) {
@@ -485,6 +508,7 @@ function resize(at, event) {
     if (pointTypes.has(item.type)) next.points = item.points.map(([x, y]) => [x * sx, y * sy]);
     if (item.type === 'text') {
       next.size = Math.max(1, item.size * sx);
+      if (item.wrapWidth) next.wrapWidth = item.wrapWidth * (next.size / item.size);
       return sizeTextItem(next);
     }
     if (item.type === 'table-cell') next.size = Math.max(1, item.size * sx);
@@ -533,6 +557,19 @@ surface.addEventListener('pointermove', event => {
     case 'resize':
       resize(at, event);
       break;
+    case 'text-width': {
+      const delta = at.x - gesture.at.x;
+      if (!gesture.moved && Math.abs(delta) * view.scale < 2) return;
+      gesture.moved = true;
+      const right = Math.max(gesture.minimumRight, gesture.right + delta);
+      if (Math.abs(right - gesture.right) < 1e-6) {
+        board = gesture.previous;
+        break;
+      }
+      const resized = new Map(reflowTextItems(gesture.items, right).map(item => [item.id, item]));
+      board = { ...gesture.previous, items: gesture.previous.items.map(item => resized.get(item.id) ?? item) };
+      break;
+    }
     case 'point': {
       const items = gesture.previous.items.map(item => {
         if (item.id !== gesture.itemId) return item;
@@ -664,7 +701,8 @@ function openText(at, existing, container) {
   input.style.color = existing?.stroke ?? style.stroke;
   if (center) input.style.textAlign = 'center';
   function sizeInput() {
-    const textWidth = Math.max(140, measureText(input.value, size, weight).w * view.scale + 30);
+    const widthAtZoom = (existing?.wrapWidth ?? measureText(input.value, size, weight).w) * view.scale;
+    const textWidth = Math.max(140, widthAtZoom + (existing?.wrapWidth ? 6 : 30));
     const width = Math.min(textWidth, Math.max(100, canvas.clientWidth - 10));
     const start = center ? center.x * view.scale + view.x - width / 2 : left;
     editor.style.width = width + 'px';

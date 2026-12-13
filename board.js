@@ -25,11 +25,16 @@ export function make(type, properties = {}, style = defaultStyle) {
 }
 
 const textMetrics = document.createElement('canvas').getContext('2d');
-export function measureText(text, size = 24, weight = 500) {
+function measureLine(size, weight) {
   textMetrics.font = weight + ' ' + size + 'px ' + font;
+  return line => textMetrics.measureText(line).width;
+}
+
+export function measureText(text, size = 24, weight = 500) {
+  const measure = measureLine(size, weight);
   const lines = text.split('\n');
   return {
-    w: lines.reduce((max, line) => Math.max(max, textMetrics.measureText(line).width), 1),
+    w: lines.reduce((max, line) => Math.max(max, measure(line)), 1),
     h: Math.max(1, lines.length) * size * 1.25,
   };
 }
@@ -229,8 +234,51 @@ function formattedText(item) {
     indent + listMarker(style, nextListOrdinal(counters, indent.length)))).join('\n');
 }
 
+function textLinePrefix(line) {
+  return /^[ \t]*(?:(?:•|\d+\.|[A-Z]+\.)[ \t]+)?/.exec(line)[0];
+}
+
+function textRows(item, text) {
+  if (!item.wrapWidth) return text.split('\n').map(line => ({ line, inset: 0 }));
+  const measure = measureLine(item.size, item.weight);
+  return text.replace(/\t/g, '    ').split('\n').flatMap(line => {
+    const prefix = textLinePrefix(line);
+    const inset = measure(prefix);
+    return wrapLine(line.slice(prefix.length), item.wrapWidth - inset, measure)
+      .map((part, index) => index ? { line: part, inset } : { line: prefix + part, inset: 0 });
+  });
+}
+
 export function sizeTextItem(item) {
-  return { ...item, ...measureText(formattedText(item), item.size, item.weight) };
+  const text = formattedText(item);
+  const size = item.wrapWidth
+    ? { w: item.wrapWidth, h: textRows(item, text).length * item.size * 1.25 }
+    : measureText(text, item.size, item.weight);
+  return { ...item, ...size };
+}
+
+export function minimumTextWidth(item) {
+  const measure = measureLine(item.size, item.weight);
+  const prefixWidth = formattedText(item).replace(/\t/g, '    ').split('\n')
+    .reduce((max, line) => Math.max(max, measure(textLinePrefix(line))), 0);
+  return prefixWidth + item.size * 3;
+}
+
+export function reflowTextItems(items, right) {
+  const ordered = [...items].sort((a, b) => a.y - b.y || a.x - b.x);
+  let oldRowBottom = -Infinity;
+  let newRowBottom = -Infinity;
+  let shift = 0;
+  return ordered.map(item => {
+    if (oldRowBottom !== -Infinity && item.y >= oldRowBottom - 1e-6) {
+      shift = newRowBottom - oldRowBottom;
+      oldRowBottom = newRowBottom = -Infinity;
+    }
+    const next = sizeTextItem({ ...item, wrapWidth: right - item.x, y: item.y + shift });
+    oldRowBottom = Math.max(oldRowBottom, item.y + item.h);
+    newRowBottom = Math.max(newRowBottom, next.y + next.h);
+    return next;
+  });
 }
 
 export function compactListOrder(items) {
@@ -281,34 +329,38 @@ export function positionLabel(label, container) {
   return { ...label, x: x - label.w / 2, y: y - label.h / 2 };
 }
 
-function wrapCell(cell, width) {
-  const measure = text => measureText(text, cell.size, cell.weight).w;
-  return cell.text.split('\n').flatMap(paragraph => {
-    const lines = [];
-    let line = '';
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      const next = line ? line + ' ' + word : word;
-      if (measure(next) <= width) {
-        line = next;
-        continue;
-      }
-      if (line) lines.push(line);
-      line = '';
-      if (measure(word) <= width) {
-        line = word;
-        continue;
-      }
-      for (const character of word) {
-        if (line && measure(line + character) > width) {
-          lines.push(line);
-          line = '';
-        }
-        line += character;
-      }
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function wrapLine(paragraph, width, measure) {
+  const lines = [];
+  let line = '';
+  for (const [part, word] of paragraph.matchAll(/\s*(\S+)/gu)) {
+    const next = line ? line + part : word;
+    if (measure(next) <= width) {
+      line = next;
+      continue;
     }
-    lines.push(line);
-    return lines;
-  });
+    if (line) lines.push(line);
+    line = '';
+    if (measure(word) <= width) {
+      line = word;
+      continue;
+    }
+    for (const { segment } of graphemes.segment(word)) {
+      if (line && measure(line + segment) > width) {
+        lines.push(line);
+        line = '';
+      }
+      line += segment;
+    }
+  }
+  lines.push(line);
+  return lines;
+}
+
+function wrapCell(cell, width) {
+  const measure = measureLine(cell.size, cell.weight);
+  return cell.text.split('\n').flatMap(line => wrapLine(line.replace(/\s+/g, ' '), width, measure));
 }
 
 function padCell(cell) {
@@ -428,8 +480,8 @@ export function renderElement(item, interactive = false) {
         shape.setAttribute('stroke-width', '4');
         shape.setAttribute('paint-order', 'stroke');
       }
-      formattedText(item).split('\n').forEach((line, index) => {
-        shape.append(svg('tspan', { x: textX, y: y + item.size + index * item.size * 1.25 }, line));
+      textRows(item, formattedText(item)).forEach(({ line, inset }, index) => {
+        shape.append(svg('tspan', { x: textX + inset, y: y + item.size + index * item.size * 1.25 }, line));
       });
       break;
     case 'image':
@@ -500,6 +552,8 @@ export function readBoard(raw) {
       || !color.test(item.stroke) || !color.test(item.fill) || !['solid', 'dashed', 'dotted'].includes(item.pattern)
       || (pointTypes.has(item.type) && (!Array.isArray(item.points) || !item.points.length || !item.points.every(pair)))
       || (item.type === 'text' && (typeof item.text !== 'string' || !number(item.size) || item.size < 1 || !number(item.weight)))
+      || (item.wrapWidth !== undefined && (item.type !== 'text' || item.labelFor || item.tableId
+        || !number(item.wrapWidth) || item.wrapWidth <= 0))
       || (item.listStyle !== undefined && (item.type !== 'text' || !listStyles.has(item.listStyle)))
       || ((item.listId !== undefined || item.listOrder !== undefined)
         && (item.type !== 'text' || typeof item.listId !== 'string' || !item.listId
