@@ -72,7 +72,7 @@ svg { display: block; }
 .canvas[data-tool="rectangle"] #surface, .canvas[data-tool="diamond"] #surface, .canvas[data-tool="ellipse"] #surface,
 .canvas[data-tool="arrow"] #surface, .canvas[data-tool="line"] #surface, .canvas[data-tool="freehand"] #surface,
 .canvas[data-tool="eraser"] #surface { cursor: crosshair; }
-.canvas[data-tool="select"] #elements [data-id] { cursor: move; }
+.canvas[data-tool="select"] #elements [data-id], .canvas[data-tool="select"] [data-selection-move] { cursor: move; }
 .board-controls { position: absolute; bottom: 22px; left: 20px; display: flex; gap: 9px; }
 .control-group { display: flex; align-items: center; gap: 1px; padding: 3px; background: white; border: 1px solid #e2e7df; border-radius: 9px; box-shadow: 0 2px 6px #2439260c; }
 .board-controls .icon-button { width: 33px; height: 33px; }

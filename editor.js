@@ -10,6 +10,7 @@ const canvas = $('canvas');
 const surface = $('surface');
 const elements = $('elements');
 const overlay = $('overlay');
+const selectionHit = $('selection-hit');
 
 const paths = {
   select: '<path d="m5 3 13 10-6 .8-2.7 5.5L5 3Z"/>',
@@ -258,6 +259,7 @@ function applyView() {
   $('zoom-level').textContent = Math.round(view.scale * 100) + '%';
 }
 function renderOverlay() {
+  selectionHit.replaceChildren();
   overlay.replaceChildren();
   const draft = gesture?.draft;
   if (draft) overlay.append(renderElement(draft));
@@ -267,8 +269,14 @@ function renderOverlay() {
   if (!box) return;
   const scale = view.scale;
   const padding = area ? 0 : 5 / scale;
-  overlay.append(svg('rect', {
+  const frame = {
     x: box.x - padding, y: box.y - padding, width: box.w + padding * 2, height: box.h + padding * 2,
+  };
+  if (!area && selection.size > 1 && !textEditor) {
+    selectionHit.append(svg('rect', { ...frame, fill: 'transparent', 'data-selection-move': '' }));
+  }
+  overlay.append(svg('rect', {
+    ...frame,
     fill: area ? '#4a8f6130' : 'none', stroke: '#44865b', 'stroke-width': 1.25 / scale,
     'stroke-dasharray': area ? 'none' : [4 / scale, 2.5 / scale].join(' '),
   }));
@@ -428,6 +436,8 @@ surface.addEventListener('pointerdown', event => {
         $('inspector').classList.toggle('inspector-left', canvas.clientWidth - screen.x < panelWidth + 12);
         capture(event, { type: 'move', at, previous, click });
       }
+    } else if (!event.shiftKey && event.target.hasAttribute('data-selection-move')) {
+      capture(event, { type: 'move', at, previous, click, clearOnClick: true });
     } else {
       if (!event.shiftKey) selection.clear();
       capture(event, { type: 'marquee', at, initial: new Set(selection), click });
@@ -578,6 +588,7 @@ function endGesture(cancelled) {
     commit(board, action.previous);
     return;
   }
+  if (action.clearOnClick && !action.moved) selection.clear();
   render();
 }
 surface.addEventListener('pointerup', event => {
@@ -740,7 +751,7 @@ function openText(at, existing, container) {
     const rows = pasteMode === 'LS'
       ? text.split(/\r\n|\r|\n/).filter(line => line.trim()).map(line => ({ text: line, depth: 0, marked: false }))
       : listPasteRows(text, event.clipboardData?.getData('text/html'));
-    if (rows.length < 2) return;
+    if (!rows.length || (pasteMode === 'LS' && rows.length === 1)) return;
     event.preventDefault();
     if (pasteMode === 'LS' || pasteMode === 'LSP') {
       finish(false, rows);
