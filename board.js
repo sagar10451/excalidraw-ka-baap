@@ -4,6 +4,7 @@ export const defaultStyle = { stroke: '#223b30', fill: 'none', width: 2, pattern
 export const types = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freehand', 'text', 'image', 'table-cell'];
 export const pointTypes = new Set(['arrow', 'line', 'freehand']);
 export const labelTypes = new Set(['rectangle', 'diamond', 'ellipse', 'arrow']);
+export const pasteWrapCharacters = 30;
 const listStyles = new Set(['none', 'bullets', 'numbers', 'letters']);
 const bulletPrefix = /^([ \t]*)•[ \t]+/;
 const sourceMarker = /^(?:[-+*•▪◦‣∙●○–—]|\d+[.)]|[a-z][.)])[ \t\u00a0]+/i;
@@ -234,27 +235,38 @@ function formattedText(item) {
     indent + listMarker(style, nextListOrdinal(counters, indent.length)))).join('\n');
 }
 
+export function canvasText(item) {
+  if (item.type === 'text') return formattedText(item);
+  return item.type === 'table-cell' ? item.text : '';
+}
+
 function textLinePrefix(line) {
-  return /^[ \t]*(?:(?:•|\d+\.|[A-Z]+\.)[ \t]+)?/.exec(line)[0];
+  return /^[ \t]*(?:(?:[-+*•▪◦‣∙●○–—]|\d+[.)]|[A-Z]+[.)])[ \t]+)?/.exec(line)[0];
 }
 
 function textRows(item, text) {
-  if (!item.wrapWidth) return text.split('\n').map(line => ({ line, inset: 0 }));
+  if (!item.wrapWidth && !item.wrapCharacters) return text.split('\n').map(line => ({ line, inset: 0 }));
   const measure = measureLine(item.size, item.weight);
+  const count = value => Array.from(graphemes.segment(value)).length;
+  const measureWrap = item.wrapWidth ? measure : count;
   return text.replace(/\t/g, '    ').split('\n').flatMap(line => {
     const prefix = textLinePrefix(line);
     const inset = measure(prefix);
-    return wrapLine(line.slice(prefix.length), item.wrapWidth - inset, measure)
+    const content = line.slice(prefix.length);
+    const limit = item.wrapWidth ? item.wrapWidth - inset : item.wrapCharacters;
+    if (measureWrap(content) <= limit) return [{ line, inset: 0 }];
+    return wrapLine(content, limit, measureWrap)
       .map((part, index) => index ? { line: part, inset } : { line: prefix + part, inset: 0 });
   });
 }
 
 export function sizeTextItem(item) {
   const text = formattedText(item);
-  const size = item.wrapWidth
-    ? { w: item.wrapWidth, h: textRows(item, text).length * item.size * 1.25 }
-    : measureText(text, item.size, item.weight);
-  return { ...item, ...size };
+  if (!item.wrapWidth && !item.wrapCharacters) return { ...item, ...measureText(text, item.size, item.weight) };
+  const rows = textRows(item, text);
+  const measure = measureLine(item.size, item.weight);
+  const width = item.wrapWidth ?? rows.reduce((max, row) => Math.max(max, row.inset + measure(row.line)), 1);
+  return { ...item, w: width, h: rows.length * item.size * 1.25 };
 }
 
 export function minimumTextWidth(item) {
@@ -274,7 +286,7 @@ export function reflowTextItems(items, right) {
       shift = newRowBottom - oldRowBottom;
       oldRowBottom = newRowBottom = -Infinity;
     }
-    const next = sizeTextItem({ ...item, wrapWidth: right - item.x, y: item.y + shift });
+    const next = sizeTextItem({ ...item, wrapCharacters: undefined, wrapWidth: right - item.x, y: item.y + shift });
     oldRowBottom = Math.max(oldRowBottom, item.y + item.h);
     newRowBottom = Math.max(newRowBottom, next.y + next.h);
     return next;
@@ -469,11 +481,12 @@ export function renderElement(item, interactive = false) {
     }
     case 'text':
       if (interactive) group.append(svg('rect', { x, y, width: w, height: h, fill: 'transparent' }));
-      const textX = item.labelFor ? x + w / 2 : x;
+      const centered = item.labelFor && !item.wrapCharacters;
+      const textX = centered ? x + w / 2 : x;
       shape = svg('text', {
         x: textX, y: y + item.size, fill: stroke, 'font-family': font, 'font-size': item.size,
         'font-weight': item.weight, opacity: opacity / 100, 'xml:space': 'preserve', style: 'white-space: pre',
-        'text-anchor': item.labelFor ? 'middle' : 'start',
+        'text-anchor': centered ? 'middle' : 'start',
       });
       if (item.labelBackdrop === true) {
         shape.setAttribute('stroke', '#f7f8f4');
@@ -554,6 +567,8 @@ export function readBoard(raw) {
       || (item.type === 'text' && (typeof item.text !== 'string' || !number(item.size) || item.size < 1 || !number(item.weight)))
       || (item.wrapWidth !== undefined && (item.type !== 'text' || item.labelFor || item.tableId
         || !number(item.wrapWidth) || item.wrapWidth <= 0))
+      || (item.wrapCharacters !== undefined && (item.type !== 'text' || !Number.isSafeInteger(item.wrapCharacters)
+        || item.wrapCharacters < 1 || item.wrapCharacters > 10000))
       || (item.listStyle !== undefined && (item.type !== 'text' || !listStyles.has(item.listStyle)))
       || ((item.listId !== undefined || item.listOrder !== undefined)
         && (item.type !== 'text' || typeof item.listId !== 'string' || !item.listId

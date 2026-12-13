@@ -34,12 +34,15 @@
   </header>
   <main class="workspace">
     <nav class="tool-rail" aria-label="Drawing tools">
-      <div id="tools" class="tools"></div>
+      <div id="tools" class="tools">
+        <button id="search-toggle" class="tool-button" aria-label="Search canvas" aria-controls="canvas-search" aria-expanded="false" aria-keyshortcuts="Control+f Meta+f" title="Search canvas (Ctrl/⌘ F)"></button>
+        <span class="tool-divider"></span>
+      </div>
       <div class="rail-bottom"><button id="help" class="tool-button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"></button></div>
     </nav>
     <section id="canvas" class="canvas" aria-label="Drawing canvas" tabindex="0">
       <svg id="surface" xmlns="http://www.w3.org/2000/svg" aria-label="Whiteboard drawing">
-        <g id="viewport"><g id="selection-hit" aria-hidden="true"></g><g id="elements"></g><g id="overlay"></g></g>
+        <g id="viewport"><g id="selection-hit" aria-hidden="true"></g><g id="elements"></g><g id="search-highlights" aria-hidden="true"></g><g id="overlay"></g></g>
       </svg>
       <div id="empty" class="empty-state" hidden>
         <div id="empty-icon" class="empty-icon"></div>
@@ -59,6 +62,27 @@
           <button id="fit" class="icon-button" aria-label="Fit drawing" title="Fit drawing"></button>
         </div>
       </div>
+    </section>
+    <section id="canvas-search" class="canvas-search" role="search" aria-label="Find text on canvas" hidden>
+      <div class="search-row">
+        <input id="search-query" type="search" aria-label="Search text on canvas" placeholder="Search canvas text" autocomplete="off" spellcheck="false">
+        <button id="search-previous" class="icon-button" aria-label="Previous match" title="Previous match (Shift+Enter)" disabled></button>
+        <button id="search-next" class="icon-button" aria-label="Next match" title="Next match (Enter)" disabled></button>
+        <button id="search-close" class="icon-button" aria-label="Close search" title="Close search (Esc)"></button>
+      </div>
+      <div class="search-settings">
+        <select id="search-mode" aria-label="Search mode">
+          <option value="contains">Contains</option>
+          <option value="whole">Whole words</option>
+          <option value="terms">All terms</option>
+          <option value="exact">Exact text</option>
+          <option value="wildcard">Wildcard (* ?)</option>
+          <option value="fuzzy">Fuzzy</option>
+          <option value="regex">Regex</option>
+        </select>
+        <label class="search-case"><input id="search-case" type="checkbox"> Match case</label>
+      </div>
+      <div id="search-status" class="search-status" role="status" aria-live="polite"></div>
     </section>
     <aside id="inspector" class="inspector" aria-label="Properties" hidden>
       <div class="inspector-heading"><h1>Properties</h1><span id="properties-icon"></span></div>

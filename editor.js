@@ -4,6 +4,7 @@ import {
   labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
   readClipboardTable, tableElements, updateTableCell,
   minimumTextWidth, reflowTextItems,
+  canvasText, pasteWrapCharacters,
 } from './board.js';
 
 const $ = id => document.getElementById(id);
@@ -12,6 +13,9 @@ const surface = $('surface');
 const elements = $('elements');
 const overlay = $('overlay');
 const selectionHit = $('selection-hit');
+const searchPanel = $('canvas-search');
+const searchQuery = $('search-query');
+const searchHighlights = $('search-highlights');
 
 const paths = {
   select: '<path d="m5 3 13 10-6 .8-2.7 5.5L5 3Z"/>',
@@ -42,6 +46,9 @@ const paths = {
   back: '<rect x="4" y="8" width="12" height="12" rx="2"/><path d="M16 16h2a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v2"/>',
   delete: '<path d="M4 7h16m-14 0 1 13h10l1-13m-9 0V4h6v3m-5 4v5m4-5v5"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  previous: '<path d="m6 15 6-6 6 6"/>',
+  next: '<path d="m6 9 6 6 6-6"/>',
 };
 function icon(name, size = 19) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
@@ -75,6 +82,7 @@ const icons = {
   'board-icon': 'board', 'file-menu-button': 'menu', 'export-icon': 'export', 'properties-icon': 'sliders',
   'help': 'help', 'empty-icon': 'freehand', 'undo': 'undo', 'redo': 'redo', 'zoom-out': 'minus',
   'zoom-in': 'plus', 'fit': 'fit', 'shortcut-icon': 'keyboard', 'close-help': 'close',
+  'search-toggle': 'search', 'search-previous': 'previous', 'search-next': 'next', 'search-close': 'close',
 };
 for (const [id, name] of Object.entries(icons)) $(id).innerHTML = icon(name, id === 'empty-icon' ? 26 : 18);
 for (const button of $('selection-actions').querySelectorAll('button')) {
@@ -102,6 +110,10 @@ let textEditor = null;
 let lastCanvasClick = null;
 let copyBuffer = [];
 let noticeTimer;
+let searchResults = [];
+let searchIndex = -1;
+let searchDelay;
+let searchRun;
 
 function notify(message) {
   $('notice').textContent = message;
@@ -125,6 +137,7 @@ function commit(next, previous = board) {
   board = { ...next, items: compactListOrder(next.items) };
   persist();
   render();
+  if (next.items !== previous.items) refreshSearch();
 }
 function commitItems(items) {
   commit({ ...board, items });
@@ -139,6 +152,7 @@ function history(direction) {
   selection.clear();
   persist();
   render();
+  refreshSearch();
 }
 function chooseTool(value) {
   if (gesture) return;
@@ -150,6 +164,143 @@ function chooseTool(value) {
   if (value !== 'select') selection.clear();
   render();
 }
+
+function cancelSearchRun() {
+  clearTimeout(searchDelay);
+  if (!searchRun) return;
+  clearTimeout(searchRun.timeout);
+  searchRun.worker.terminate();
+  searchRun = null;
+}
+
+function renderSearchHighlights() {
+  if (!searchResults.length) {
+    searchHighlights.replaceChildren();
+    return;
+  }
+  const ids = new Set(searchResults);
+  const activeId = searchResults[searchIndex];
+  const outline = item => {
+    const current = item.id === activeId;
+    const padding = (current ? 5 : 3) / view.scale;
+    return svg('rect', {
+      x: item.x - padding, y: item.y - padding, width: item.w + padding * 2, height: item.h + padding * 2,
+      rx: 4 / view.scale, fill: current ? '#eab94a28' : 'none', stroke: current ? '#9a600b' : '#c58b39',
+      'stroke-width': current ? 2 : 1.25, 'vector-effect': 'non-scaling-stroke',
+      'data-search-match': item.id, 'data-search-active': current,
+    });
+  };
+  searchHighlights.replaceChildren(...board.items.filter(item => ids.has(item.id)).map(outline));
+}
+
+function revealSearchResult() {
+  const item = byId(searchResults[searchIndex]);
+  if (!item || gesture || textEditor) {
+    renderSearchHighlights();
+    return;
+  }
+  const canvasBounds = canvas.getBoundingClientRect();
+  const panelBottom = searchPanel.getBoundingClientRect().bottom - canvasBounds.top;
+  const top = Math.min(panelBottom + 16, canvas.clientHeight * .5);
+  const height = canvas.clientHeight - top;
+  const scale = Math.max(.08, Math.min(
+    Math.max(.85, view.scale), (canvas.clientWidth - 42) / Math.max(item.w, 1), (height - 40) / Math.max(item.h, 1),
+  ));
+  view = {
+    scale,
+    x: canvas.clientWidth / 2 - (item.x + item.w / 2) * scale,
+    y: top + height / 2 - (item.y + item.h / 2) * scale,
+  };
+  applyView();
+  renderOverlay();
+}
+
+function updateSearchUI(message, reveal = false) {
+  $('search-status').textContent = message ?? (searchResults.length
+    ? searchResults.length === 1 ? '1 matching text block' : (searchIndex + 1) + ' of ' + searchResults.length + ' matching text blocks'
+    : 'No matches');
+  $('search-previous').disabled = searchResults.length < 2;
+  $('search-next').disabled = searchResults.length < 2;
+  if (reveal && searchResults.length) revealSearchResult();
+  else renderSearchHighlights();
+}
+
+function refreshSearch(reveal = false) {
+  if (searchPanel.hidden) return;
+  cancelSearchRun();
+  const current = reveal ? null : searchResults[searchIndex];
+  searchResults = [];
+  searchIndex = -1;
+  const mode = $('search-mode').value;
+  const query = mode === 'regex' ? searchQuery.value : searchQuery.value.trim();
+  if (!query.length) {
+    updateSearchUI('');
+    return;
+  }
+  updateSearchUI('Searching…');
+  searchDelay = setTimeout(() => {
+    let worker;
+    try {
+      worker = new Worker(new URL('./search.js', import.meta.url), { type: 'module' });
+    } catch {
+      updateSearchUI('Could not start search');
+      return;
+    }
+    function finish({ ids = [], error }) {
+      if (searchRun?.worker !== worker) return;
+      cancelSearchRun();
+      searchResults = ids;
+      searchIndex = ids.length ? Math.max(0, ids.indexOf(current)) : -1;
+      updateSearchUI(error, reveal);
+    }
+    const timeout = setTimeout(() => finish({ error: 'Search took too long. Try a simpler query.' }), 2000);
+    searchRun = { worker, timeout };
+    worker.onmessage = event => finish(event.data);
+    worker.onerror = () => finish({ error: 'Could not search this board' });
+    const entries = [...board.items].sort((a, b) => a.y - b.y || a.x - b.x)
+      .map(item => ({ id: item.id, text: canvasText(item) })).filter(entry => entry.text.trim());
+    worker.postMessage({ query, mode, matchCase: $('search-case').checked, entries });
+  }, 90);
+}
+
+function stepSearch(direction) {
+  if (!searchResults.length) return;
+  searchIndex = (searchIndex + direction + searchResults.length) % searchResults.length;
+  updateSearchUI(undefined, true);
+}
+
+function openSearch() {
+  if (searchPanel.hidden) {
+    searchPanel.hidden = false;
+    $('search-toggle').setAttribute('aria-expanded', 'true');
+    refreshSearch(true);
+  }
+  searchQuery.focus();
+  searchQuery.select();
+}
+
+function closeSearch() {
+  cancelSearchRun();
+  searchPanel.hidden = true;
+  $('search-toggle').setAttribute('aria-expanded', 'false');
+  searchResults = [];
+  searchIndex = -1;
+  renderSearchHighlights();
+  $('search-toggle').focus();
+}
+
+$('search-toggle').addEventListener('click', () => searchPanel.hidden ? openSearch() : closeSearch());
+$('search-close').addEventListener('click', closeSearch);
+$('search-previous').addEventListener('click', () => stepSearch(-1));
+$('search-next').addEventListener('click', () => stepSearch(1));
+searchQuery.addEventListener('input', () => refreshSearch(true));
+$('search-mode').addEventListener('change', () => refreshSearch(true));
+$('search-case').addEventListener('change', () => refreshSearch(true));
+searchQuery.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  stepSearch(event.shiftKey ? -1 : 1);
+});
 
 const strokeColors = [
   ['Ink', '#223b30'], ['Green', '#527a64'], ['Blue', '#3b6587'],
@@ -263,6 +414,7 @@ function canWrapText(items) {
   return items.length > 0 && items.every(item => item.type === 'text' && !item.labelFor && !item.tableId);
 }
 function renderOverlay() {
+  renderSearchHighlights();
   selectionHit.replaceChildren();
   overlay.replaceChildren();
   const draft = gesture?.draft;
@@ -668,6 +820,8 @@ function openText(at, existing, container) {
   input.spellcheck = false;
   input.value = existing?.text ?? '';
   let pasteMode = null;
+  let wrapCharacters = existing?.wrapCharacters;
+  const canAutoWrap = !existing?.wrapWidth && existing?.type !== 'table-cell';
   const modeButtons = new Map();
   for (const [mode, label] of [
     ['BP', 'Paste lines as bullet points'],
@@ -701,12 +855,14 @@ function openText(at, existing, container) {
   input.style.color = existing?.stroke ?? style.stroke;
   if (center) input.style.textAlign = 'center';
   function sizeInput() {
-    const widthAtZoom = (existing?.wrapWidth ?? measureText(input.value, size, weight).w) * view.scale;
-    const textWidth = Math.max(140, widthAtZoom + (existing?.wrapWidth ? 6 : 30));
-    const width = Math.min(textWidth, Math.max(100, canvas.clientWidth - 10));
-    const start = center ? center.x * view.scale + view.x - width / 2 : left;
-    editor.style.width = width + 'px';
-    editor.style.left = Math.max(0, Math.min(canvas.clientWidth - width, start)) + 'px';
+    const width = existing?.wrapWidth ?? (wrapCharacters
+      ? sizeTextItem({ text: input.value, size, weight, wrapCharacters }).w
+      : measureText(input.value, size, weight).w);
+    const textWidth = Math.max(140, width * view.scale + (existing?.wrapWidth || wrapCharacters ? 6 : 30));
+    const displayWidth = Math.min(textWidth, Math.max(100, canvas.clientWidth - 10));
+    const start = center ? center.x * view.scale + view.x - displayWidth / 2 : left;
+    editor.style.width = displayWidth + 'px';
+    editor.style.left = Math.max(0, Math.min(canvas.clientWidth - displayWidth, start)) + 'px';
     input.style.height = 'auto';
     const toolbarHeight = toolbar.offsetHeight;
     const height = Math.min(input.scrollHeight, Math.max(40, canvas.clientHeight - toolbarHeight - 8));
@@ -730,10 +886,10 @@ function openText(at, existing, container) {
         next = items.find(item => item.id === existing.id);
         selection = new Set(related(next, items));
       }
-    } else if (input.value.trim() && input.value !== existing?.text) {
+    } else if (input.value.trim() && (input.value !== existing?.text || wrapCharacters !== existing?.wrapCharacters)) {
       next = existing
-        ? sizeTextItem({ ...existing, text: input.value })
-        : textElement(input.value, at.x, at.y, {}, style);
+        ? sizeTextItem({ ...existing, text: input.value, wrapCharacters })
+        : textElement(input.value, at.x, at.y, { wrapCharacters }, style);
       if (container) next = positionLabel({ ...next, labelFor: container.id, labelBackdrop: container.type === 'arrow' }, container);
       items = existing
         ? board.items.map(item => item.id === next.id ? next : item)
@@ -765,7 +921,7 @@ function openText(at, existing, container) {
       let order = 0;
       const blocks = splitRows.map(({ text, depth, marked }) => {
         const list = marked ? { listId, listOrder: order++, listDepth: depth, listStyle: 'bullets' } : {};
-        const block = textElement(text, anchor.x + depth * size, y, { size, weight, ...list }, pasteStyle);
+        const block = textElement(text, anchor.x + depth * size, y, { size, weight, wrapCharacters: pasteWrapCharacters, ...list }, pasteStyle);
         y += block.h + gap;
         return block;
       });
@@ -784,12 +940,18 @@ function openText(at, existing, container) {
       canvas.focus();
       return;
     }
-    if (!pasteMode) return;
     const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (!pasteMode) {
+      if (text && canAutoWrap) wrapCharacters = pasteWrapCharacters;
+      return;
+    }
     const rows = pasteMode === 'LS'
       ? text.split(/\r\n|\r|\n/).filter(line => line.trim()).map(line => ({ text: line, depth: 0, marked: false }))
       : listPasteRows(text, event.clipboardData?.getData('text/html'));
-    if (!rows.length || (pasteMode === 'LS' && rows.length === 1)) return;
+    if (!rows.length || (pasteMode === 'LS' && rows.length === 1)) {
+      if (text && canAutoWrap) wrapCharacters = pasteWrapCharacters;
+      return;
+    }
     event.preventDefault();
     if (pasteMode === 'LS' || pasteMode === 'LSP') {
       finish(false, rows);
@@ -801,6 +963,7 @@ function openText(at, existing, container) {
     const prefix = start && input.value[start - 1] !== '\n' ? '\n' : '';
     const suffix = end < input.value.length && input.value[end] !== '\n' ? '\n' : '';
     const bullets = rows.map(row => '    '.repeat(row.depth) + (row.marked ? '• ' : '') + row.text).join('\n');
+    if (canAutoWrap) wrapCharacters = pasteWrapCharacters;
     input.setRangeText(prefix + bullets + suffix, start, end, 'end');
     sizeInput();
   });
@@ -1017,7 +1180,7 @@ const keyRows = [
   ['Pan temporarily', 'Space + drag'], ['Undo / redo', 'Ctrl/⌘ Z / Shift Z'],
   ['Duplicate', 'Ctrl/⌘ D'], ['Group / ungroup', 'Ctrl/⌘ G / Shift G'],
   ['Select everything', 'Ctrl/⌘ A'], ['Delete selection', 'Backspace / Delete'],
-  ['Add or edit text', 'Double-click'], ['Finish editing text', 'Ctrl/⌘ Enter'], ['Zoom to fit', '1'],
+  ['Add or edit text', 'Double-click'], ['Finish editing text', 'Ctrl/⌘ Enter'], ['Find text on canvas', 'Ctrl/⌘ F'], ['Zoom to fit', '1'],
 ];
 for (const [label, keys] of keyRows) {
   const dt = document.createElement('dt');
@@ -1029,13 +1192,24 @@ for (const [label, keys] of keyRows) {
   $('shortcuts').append(dt, dd);
 }
 function isEditing(target) {
-  return Boolean(target.closest?.('input, textarea, select, .text-editor, [contenteditable="true"]'));
+  return Boolean(target.closest?.('input, textarea, select, .text-editor, .canvas-search, [contenteditable="true"]'));
 }
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || isEditing(event.target) || help.open) return;
-  lastCanvasClick = null;
+  if (event.defaultPrevented || help.open) return;
   const key = event.key.toLowerCase();
   const modifier = event.metaKey || event.ctrlKey;
+  if (modifier && key === 'f' && !event.altKey && !gesture) {
+    event.preventDefault();
+    openSearch();
+    return;
+  }
+  if (key === 'escape' && !searchPanel.hidden && !gesture && !textEditor) {
+    event.preventDefault();
+    closeSearch();
+    return;
+  }
+  if (isEditing(event.target)) return;
+  lastCanvasClick = null;
   if (event.key === 'Escape') {
     if (gesture) endGesture(true);
     const open = menus.find(([, menu]) => !menu.hidden);
@@ -1117,7 +1291,7 @@ document.addEventListener('paste', event => {
     if (pasted.items.length) pasteItems(pasted.items);
   } catch {
     const at = centerPoint();
-    const item = textElement(text, at.x, at.y, {}, style);
+    const item = textElement(text, at.x, at.y, { wrapCharacters: pasteWrapCharacters }, style);
     tool = 'select';
     selection = new Set([item.id]);
     commitItems([...board.items, item]);
