@@ -188,10 +188,11 @@ function chooseTool(value) {
 
 function updateNotesHeader() {
   const locked = readOnly();
+  const { renaming } = noteSession;
   $('notes-heading').textContent = board.title;
-  $('notes-heading').hidden = !locked;
-  notesName.hidden = locked;
-  if (document.activeElement !== notesName) notesName.value = board.title;
+  $('notes-heading').hidden = renaming;
+  notesName.hidden = !renaming;
+  $('notes-rename').textContent = renaming ? 'Save name' : 'Rename';
   $('notes-status').textContent = locked ? 'Read-only' : 'Editing';
   $('notes-lock').textContent = locked ? 'Unlock' : 'Lock';
   notesDialog.classList.toggle('notes-locked', locked);
@@ -202,7 +203,7 @@ function openNotes(item) {
   if (noteSession) return;
   if (!searchPanel.hidden) closeSearch();
   const original = { format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false };
-  noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true };
+  noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true, renaming: false };
   board = original;
   selection.clear();
   inspectedId = null;
@@ -223,7 +224,7 @@ function closeNotes() {
   if (!noteSession) return;
   if (gesture) endGesture(true);
   if (textEditor) textEditor.input.blur();
-  notesName.blur();
+  if (noteSession.renaming) finishRename();
   if (!searchPanel.hidden) closeSearch();
   const parent = noteSession;
   const next = mainBoard();
@@ -247,10 +248,28 @@ function closeNotes() {
 }
 
 $('notes-close').addEventListener('click', closeNotes);
+function finishRename(cancelled = false) {
+  const title = notesName.value.trim() || 'Notes';
+  noteSession.renaming = false;
+  if (!cancelled && title !== board.title) commit({ ...board, title });
+  else updateNotesHeader();
+}
+
+$('notes-rename').addEventListener('click', () => {
+  if (noteSession.renaming) {
+    finishRename();
+    return;
+  }
+  noteSession.renaming = true;
+  notesName.value = board.title;
+  updateNotesHeader();
+  notesName.focus();
+  notesName.select();
+});
+
 $('notes-lock').addEventListener('click', () => {
   if (gesture) endGesture(true);
   if (textEditor) textEditor.input.blur();
-  notesName.blur();
   noteSession.locked = !noteSession.locked;
   selection.clear();
   inspectedId = null;
@@ -261,16 +280,11 @@ notesDialog.addEventListener('cancel', event => {
   event.preventDefault();
   closeNotes();
 });
-notesName.addEventListener('change', () => {
-  const title = notesName.value.trim() || 'Notes';
-  if (!readOnly() && title !== board.title) commit({ ...board, title });
-  notesName.value = board.title;
-});
 notesName.addEventListener('keydown', event => {
-  if (event.key !== 'Enter') return;
+  if (event.isComposing || !['Enter', 'Escape'].includes(event.key)) return;
   event.preventDefault();
-  notesName.blur();
-  canvas.focus();
+  finishRename(event.key === 'Escape');
+  $('notes-rename').focus();
 });
 
 function cancelSearchRun() {
@@ -528,7 +542,14 @@ function renderOverlay() {
   selectionHit.replaceChildren();
   overlay.replaceChildren();
   const draft = gesture?.draft;
-  if (draft) overlay.append(renderElement(draft));
+  if (draft?.type === 'notes') {
+    const { x, y, w, h } = draft;
+    overlay.append(svg('rect', {
+      x, y, width: w, height: h, fill: 'none', stroke: '#44865b',
+      'stroke-width': 2, 'stroke-dasharray': '5 3', 'vector-effect': 'non-scaling-stroke',
+      'data-note-preview': '',
+    }));
+  } else if (draft) overlay.append(renderElement(draft));
   const area = gesture?.type === 'marquee' ? gesture.area : null;
   const selected = board.items.filter(item => selection.has(item.id));
   const box = area ?? bounds(selected);
@@ -666,7 +687,7 @@ function captureNotes(rectangle) {
     && item.x + item.w <= rectangle.x + rectangle.w && item.y + item.h <= rectangle.y + rectangle.h);
   const captured = new Set(items.map(item => item.id));
   const note = {
-    ...rectangle, title: 'Notes', grid: board.grid,
+    ...rectangle, title: 'Notes', grid: board.grid, fill: rectangle.fill === 'none' ? '#e3efe5' : rectangle.fill,
     items: compactListOrder(items.map(item => ({ ...item, x: item.x - rectangle.x, y: item.y - rectangle.y }))),
   };
   selection = new Set([note.id]);
@@ -746,8 +767,7 @@ surface.addEventListener('pointerdown', event => {
     const existing = item && ['text', 'table-cell'].includes(item.type) ? item : null;
     openText(at, existing, existing && byId(existing.labelFor));
   } else {
-    const draftStyle = tool === 'notes' && style.fill === 'none' ? { ...style, fill: '#e3efe5' } : style;
-    const draft = make(tool, { x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined }, draftStyle);
+    const draft = make(tool, { x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined }, style);
     capture(event, { type: 'draw', at, draft });
   }
   render();
