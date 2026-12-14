@@ -16,11 +16,16 @@ const selectionHit = $('selection-hit');
 const searchPanel = $('canvas-search');
 const searchQuery = $('search-query');
 const searchHighlights = $('search-highlights');
+const workspace = canvas.closest('.workspace');
+const notesDialog = $('notes-dialog');
+const notesName = $('notes-name');
+const notice = $('notice');
 
 const paths = {
   select: '<path d="m5 3 13 10-6 .8-2.7 5.5L5 3Z"/>',
   hand: '<path d="M8 12V5a1.4 1.4 0 0 1 2.8 0v5-7a1.4 1.4 0 0 1 2.8 0v7-5a1.4 1.4 0 0 1 2.8 0v6-3a1.4 1.4 0 0 1 2.8 0v7a6 6 0 0 1-11.3 2.8l-3-4.2a1.5 1.5 0 0 1 2.3-1.9L8 12Z"/>',
   rectangle: '<rect x="4" y="5" width="16" height="14" rx="2"/>',
+  notes: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7 9h10m-10 4h8m-8 3h5"/>',
   diamond: '<path d="m12 3 9 9-9 9-9-9 9-9Z"/>',
   ellipse: '<ellipse cx="12" cy="12" rx="8" ry="8"/>',
   arrow: '<path d="M4 18 19 5m-8 0h8v8"/>',
@@ -57,6 +62,7 @@ function icon(name, size = 19) {
 const toolGroups = [
   [['select', 'Select', 'V'], ['hand', 'Hand', 'H']],
   [['rectangle', 'Rectangle', 'R'], ['diamond', 'Diamond', 'D'], ['ellipse', 'Ellipse', 'O'], ['arrow', 'Arrow', 'A'], ['line', 'Line', 'L'], ['freehand', 'Draw', 'P'], ['text', 'Text', 'T'], ['image', 'Image', 'I']],
+  [['notes', 'Note container', 'N']],
   [['eraser', 'Eraser', 'E']],
 ];
 const shortcuts = new Map(toolGroups.flat().map(([id, , key]) => [key.toLowerCase(), id]));
@@ -83,6 +89,7 @@ const icons = {
   'help': 'help', 'empty-icon': 'freehand', 'undo': 'undo', 'redo': 'redo', 'zoom-out': 'minus',
   'zoom-in': 'plus', 'fit': 'fit', 'shortcut-icon': 'keyboard', 'close-help': 'close',
   'search-toggle': 'search', 'search-previous': 'previous', 'search-next': 'next', 'search-close': 'close',
+  'notes-close': 'close',
 };
 for (const [id, name] of Object.entries(icons)) $(id).innerHTML = icon(name, id === 'empty-icon' ? 26 : 18);
 for (const button of $('selection-actions').querySelectorAll('button')) {
@@ -114,16 +121,30 @@ let searchResults = [];
 let searchIndex = -1;
 let searchDelay;
 let searchRun;
+let noteSession = null;
+
+function readOnly() {
+  return noteSession?.locked === true;
+}
+
+function mainBoard() {
+  if (!noteSession || board === noteSession.original) return noteSession?.board ?? board;
+  const { board: parent, id } = noteSession;
+  const items = parent.items.map(item => item.id === id
+    ? { ...item, title: board.title, items: board.items, grid: board.grid }
+    : item);
+  return { ...parent, items };
+}
 
 function notify(message) {
-  $('notice').textContent = message;
-  $('notice').hidden = false;
+  notice.textContent = message;
+  notice.hidden = false;
   clearTimeout(noticeTimer);
-  noticeTimer = setTimeout(() => { $('notice').hidden = true; }, 3200);
+  noticeTimer = setTimeout(() => { notice.hidden = true; }, 3200);
 }
 function persist() {
   try {
-    localStorage.setItem(localKey, JSON.stringify(board));
+    localStorage.setItem(localKey, JSON.stringify(mainBoard()));
     $('save-status').innerHTML = icon('check', 14) + 'Saved locally';
   } catch {
     $('save-status').textContent = 'Local save unavailable';
@@ -143,7 +164,7 @@ function commitItems(items) {
   commit({ ...board, items });
 }
 function history(direction) {
-  if (gesture) return;
+  if (gesture || readOnly()) return;
   const source = direction === 'undo' ? undo : redo;
   const destination = direction === 'undo' ? redo : undo;
   if (!source.length) return;
@@ -155,7 +176,7 @@ function history(direction) {
   refreshSearch();
 }
 function chooseTool(value) {
-  if (gesture) return;
+  if (gesture || readOnly() || (noteSession && value === 'notes')) return;
   if (value === 'image') {
     $('image-file').click();
     return;
@@ -164,6 +185,93 @@ function chooseTool(value) {
   if (value !== 'select') selection.clear();
   render();
 }
+
+function updateNotesHeader() {
+  const locked = readOnly();
+  $('notes-heading').textContent = board.title;
+  $('notes-heading').hidden = !locked;
+  notesName.hidden = locked;
+  if (document.activeElement !== notesName) notesName.value = board.title;
+  $('notes-status').textContent = locked ? 'Read-only' : 'Editing';
+  $('notes-lock').textContent = locked ? 'Unlock' : 'Lock';
+  notesDialog.classList.toggle('notes-locked', locked);
+  canvas.setAttribute('aria-label', locked ? 'Read-only notes canvas' : 'Notes drawing canvas');
+}
+
+function openNotes(item) {
+  if (noteSession) return;
+  if (!searchPanel.hidden) closeSearch();
+  const original = { format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false };
+  noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true };
+  board = original;
+  selection.clear();
+  inspectedId = null;
+  lastCanvasClick = null;
+  undo = [];
+  redo = [];
+  tool = 'hand';
+  workspace.querySelector('[data-tool="notes"]').hidden = true;
+  notesDialog.append(workspace, notice);
+  updateNotesHeader();
+  notesDialog.showModal();
+  canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
+  fit();
+  $('notes-close').focus();
+}
+
+function closeNotes() {
+  if (!noteSession) return;
+  if (gesture) endGesture(true);
+  if (textEditor) textEditor.input.blur();
+  notesName.blur();
+  if (!searchPanel.hidden) closeSearch();
+  const parent = noteSession;
+  const next = mainBoard();
+  ({ board, view, style, undo, redo } = parent);
+  noteSession = null;
+  selection.clear();
+  inspectedId = null;
+  lastCanvasClick = null;
+  spaceHeld = false;
+  tool = 'select';
+  notesDialog.before(workspace);
+  notesDialog.after(notice);
+  workspace.querySelector('[data-tool="notes"]').hidden = false;
+  canvas.setAttribute('aria-label', 'Drawing canvas');
+  notesDialog.close();
+  canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
+  if (next !== board) commit(next);
+  else render();
+  const trigger = [...elements.querySelectorAll('[data-id]')].find(node => node.dataset.id === parent.id);
+  (trigger ?? canvas).focus({ preventScroll: true });
+}
+
+$('notes-close').addEventListener('click', closeNotes);
+$('notes-lock').addEventListener('click', () => {
+  if (gesture) endGesture(true);
+  if (textEditor) textEditor.input.blur();
+  notesName.blur();
+  noteSession.locked = !noteSession.locked;
+  selection.clear();
+  inspectedId = null;
+  tool = readOnly() ? 'hand' : 'select';
+  render();
+});
+notesDialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  closeNotes();
+});
+notesName.addEventListener('change', () => {
+  const title = notesName.value.trim() || 'Notes';
+  if (!readOnly() && title !== board.title) commit({ ...board, title });
+  notesName.value = board.title;
+});
+notesName.addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  notesName.blur();
+  canvas.focus();
+});
 
 function cancelSearchRun() {
   clearTimeout(searchDelay);
@@ -286,7 +394,7 @@ function closeSearch() {
   searchResults = [];
   searchIndex = -1;
   renderSearchHighlights();
-  $('search-toggle').focus();
+  (readOnly() ? canvas : $('search-toggle')).focus();
 }
 
 $('search-toggle').addEventListener('click', () => searchPanel.hidden ? openSearch() : closeSearch());
@@ -376,6 +484,7 @@ $('list-style').addEventListener('change', event => {
 });
 
 function renderUI() {
+  if (noteSession) updateNotesHeader();
   for (const button of $('tools').querySelectorAll('[data-tool]')) button.setAttribute('aria-pressed', String(button.dataset.tool === tool));
   canvas.dataset.tool = spaceHeld ? 'hand' : tool;
   canvas.classList.toggle('no-grid', !board.grid);
@@ -385,8 +494,9 @@ function renderUI() {
   $('redo').disabled = !redo.length;
   $('zoom-level').textContent = Math.round(view.scale * 100) + '%';
   $('empty').hidden = board.items.length > 0 || Boolean(gesture) || Boolean(textEditor);
+  $('empty').querySelector('strong').textContent = noteSession ? 'No notes yet' : 'Start with a sketch';
   if (!selection.has(inspectedId)) inspectedId = null;
-  $('inspector').hidden = !inspectedId || Boolean(textEditor);
+  $('inspector').hidden = readOnly() || !inspectedId || Boolean(textEditor);
   const listStyle = listStyleOf(inspectedListItem());
   $('list-properties').hidden = !listStyle;
   if (listStyle) $('list-style').value = listStyle;
@@ -474,7 +584,7 @@ function renderOverlay() {
 }
 function render() {
   const drawings = board.items.flatMap(item => {
-    if (item.id !== textEditor?.id) return [renderElement(item, true)];
+    if (item.id !== textEditor?.id) return [renderElement(item, !readOnly())];
     return item.type === 'table-cell' ? [renderElement({ ...item, text: '' }, true)] : [];
   });
   elements.replaceChildren(...drawings);
@@ -550,6 +660,19 @@ function capture(event, action) {
   canvas.dataset.drag = 'true';
 }
 
+function captureNotes(rectangle) {
+  const items = board.items.filter(item => item.type === 'text' && !item.labelFor && !item.tableId
+    && item.x >= rectangle.x && item.y >= rectangle.y
+    && item.x + item.w <= rectangle.x + rectangle.w && item.y + item.h <= rectangle.y + rectangle.h);
+  const captured = new Set(items.map(item => item.id));
+  const note = {
+    ...rectangle, title: 'Notes', grid: board.grid,
+    items: compactListOrder(items.map(item => ({ ...item, x: item.x - rectangle.x, y: item.y - rectangle.y }))),
+  };
+  selection = new Set([note.id]);
+  commitItems([...board.items.filter(item => !captured.has(item.id)), note]);
+}
+
 surface.addEventListener('pointerdown', event => {
   if (gesture || ![0, 1].includes(event.button)) return;
   if (textEditor) textEditor.input.blur();
@@ -562,7 +685,7 @@ surface.addEventListener('pointerdown', event => {
   const previous = board;
   const lastClick = lastCanvasClick;
   lastCanvasClick = null;
-  if (event.button === 1 || spaceHeld || tool === 'hand') {
+  if (event.button === 1 || spaceHeld || tool === 'hand' || readOnly()) {
     capture(event, { type: 'pan', screen, view });
   } else if (tool === 'eraser') {
     capture(event, { type: 'erase', previous });
@@ -609,7 +732,9 @@ surface.addEventListener('pointerdown', event => {
           ? selected.reduce((edge, other) => Math.max(edge, view.x + (other.x + other.w) * view.scale), screen.x)
           : screen.x;
         $('inspector').classList.toggle('inspector-left', canvas.clientWidth - right < panelWidth + 12);
-        capture(event, { type: 'move', at, previous, click });
+        const openNoteId = item.type === 'notes' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
+          ? item.id : null;
+        capture(event, { type: 'move', at, previous, click, openNoteId });
       }
     } else if (!event.shiftKey && event.target.hasAttribute('data-selection-move')) {
       capture(event, { type: 'move', at, previous, click, clearOnClick: true });
@@ -621,7 +746,8 @@ surface.addEventListener('pointerdown', event => {
     const existing = item && ['text', 'table-cell'].includes(item.type) ? item : null;
     openText(at, existing, existing && byId(existing.labelFor));
   } else {
-    const draft = make(tool, { x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined }, style);
+    const draftStyle = tool === 'notes' && style.fill === 'none' ? { ...style, fill: '#e3efe5' } : style;
+    const draft = make(tool, { x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined }, draftStyle);
     capture(event, { type: 'draw', at, draft });
   }
   render();
@@ -760,6 +886,10 @@ function endGesture(cancelled) {
           tool = 'select';
           selection = new Set([item.id]);
         }
+        if (item.type === 'notes') {
+          captureNotes(item);
+          return;
+        }
         commitItems([...board.items, item]);
         return;
       }
@@ -775,6 +905,10 @@ function endGesture(cancelled) {
     }
   } else if (action.previous && action.previous !== board) {
     commit(board, action.previous);
+    return;
+  }
+  if (action.openNoteId && !action.moved) {
+    openNotes(byId(action.openNoteId));
     return;
   }
   if (action.clearOnClick && !action.moved) selection.clear();
@@ -991,6 +1125,10 @@ function removeSelected() {
   commitItems(remaining);
 }
 function pasteItems(items) {
+  if (noteSession && items.some(item => item.type === 'notes')) {
+    notify('Note containers can only be pasted on the main canvas.');
+    return items;
+  }
   const groupIds = new Map();
   const listIds = new Map();
   const tableIds = new Map();
@@ -1032,6 +1170,8 @@ function centerPoint() {
   return worldPoint({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
 }
 async function insertImage(file, location = centerPoint(), center = true) {
+  if (readOnly()) return;
+  const scene = noteSession;
   try {
     const reader = new FileReader();
     const src = await new Promise((resolve, reject) => {
@@ -1043,6 +1183,7 @@ async function insertImage(file, location = centerPoint(), center = true) {
     const image = new Image();
     image.src = src;
     await image.decode();
+    if (noteSession !== scene || readOnly()) return;
     const scale = Math.min(1, 440 / Math.max(image.naturalWidth, image.naturalHeight));
     const w = image.naturalWidth * scale;
     const h = image.naturalHeight * scale;
@@ -1065,6 +1206,7 @@ $('board-file').addEventListener('change', async event => {
   if (!file) return;
   try {
     const next = readBoard(JSON.parse(await file.text()));
+    if (noteSession) return;
     selection.clear();
     tool = 'select';
     commit(next);
@@ -1136,6 +1278,7 @@ document.addEventListener('pointerdown', event => {
   if (!menus.some(([button, menu]) => button.contains(event.target) || menu.contains(event.target))) closeMenus();
 });
 document.addEventListener('click', event => {
+  if (readOnly()) return;
   const action = event.target.closest('[data-action]')?.dataset.action;
   if (!action) return;
   const menuTrigger = menus.find(([, menu]) => !menu.hidden)?.[0];
@@ -1209,6 +1352,18 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (isEditing(event.target)) return;
+  if (noteSession && key === 'escape' && !gesture) return;
+  if (readOnly()) return;
+  if (!noteSession && !modifier && (key === 'enter' || key === ' ')) {
+    const focused = targetItem(event.target);
+    const selectedNote = selection.size === 1 ? byId([...selection][0]) : null;
+    const note = focused ?? (key === 'enter' && event.target === canvas ? selectedNote : null);
+    if (note?.type === 'notes') {
+      event.preventDefault();
+      openNotes(note);
+      return;
+    }
+  }
   lastCanvasClick = null;
   if (event.key === 'Escape') {
     if (gesture) endGesture(true);
@@ -1229,7 +1384,7 @@ document.addEventListener('keydown', event => {
       render();
     } else if (key === 'd' && selection.size) pasteItems(board.items.filter(item => selection.has(item.id)));
     else if (key === 'g' && selection.size) setGroup(event.shiftKey ? undefined : crypto.randomUUID());
-    else if (key === 's') download(new Blob([JSON.stringify(board, null, 2)], { type: 'application/json' }), 'fieldnote');
+    else if (key === 's') download(new Blob([JSON.stringify(mainBoard(), null, 2)], { type: 'application/json' }), 'fieldnote');
     else return;
   } else if (event.code === 'Space' && !event.target.closest?.('button')) {
     spaceHeld = true;
@@ -1254,7 +1409,7 @@ document.addEventListener('keyup', event => { if (event.code === 'Space') releas
 window.addEventListener('blur', releaseSpace);
 for (const operation of ['copy', 'cut']) {
   document.addEventListener(operation, event => {
-    if (isEditing(event.target) || !selection.size || help.open || gesture) return;
+    if (readOnly() || isEditing(event.target) || !selection.size || help.open || gesture) return;
     copyBuffer = board.items.filter(item => selection.has(item.id));
     event.clipboardData?.setData('text/plain', JSON.stringify({ format: 'fieldnote', version: 1, items: copyBuffer }));
     if (operation === 'cut') removeSelected();
@@ -1262,7 +1417,7 @@ for (const operation of ['copy', 'cut']) {
   });
 }
 document.addEventListener('paste', event => {
-  if (event.defaultPrevented || isEditing(event.target) || help.open || gesture) return;
+  if (event.defaultPrevented || readOnly() || isEditing(event.target) || help.open || gesture) return;
   const table = readClipboardTable(event.clipboardData);
   if (table) {
     const at = centerPoint();

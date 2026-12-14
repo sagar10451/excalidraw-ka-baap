@@ -1,7 +1,7 @@
 export const svgNS = 'http://www.w3.org/2000/svg';
 export const font = 'Avenir Next, Avenir, Segoe UI, system-ui, sans-serif';
 export const defaultStyle = { stroke: '#223b30', fill: 'none', width: 2, pattern: 'solid', opacity: 100 };
-export const types = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freehand', 'text', 'image', 'table-cell'];
+export const types = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freehand', 'text', 'image', 'table-cell', 'notes'];
 export const pointTypes = new Set(['arrow', 'line', 'freehand']);
 export const labelTypes = new Set(['rectangle', 'diamond', 'ellipse', 'arrow']);
 export const pasteWrapCharacters = 50;
@@ -237,6 +237,7 @@ function formattedText(item) {
 
 export function canvasText(item) {
   if (item.type === 'text') return formattedText(item);
+  if (item.type === 'notes') return item.title;
   return item.type === 'table-cell' ? item.text : '';
 }
 
@@ -454,6 +455,34 @@ export function renderElement(item, interactive = false) {
     case 'rectangle':
       shape = svg('rect', { x, y, width: w, height: h, rx: item.radius ?? 7, ...attrs });
       break;
+    case 'notes': {
+      shape = svg('rect', { x, y, width: w, height: h, rx: 8, ...attrs, 'pointer-events': 'all' });
+      const size = Math.min(22, w / 4, h * .45);
+      const labelWidth = w - Math.min(24, w * .2);
+      const measure = measureLine(size, 650);
+      const title = item.title ?? 'Notes';
+      let label = title;
+      if (measure(title) > labelWidth) {
+        label = '';
+        for (const { segment } of graphemes.segment(title)) {
+          if (measure(label + segment + '…') > labelWidth) break;
+          label += segment;
+        }
+        label += '…';
+      }
+      group.append(svg('text', {
+        x: x + w / 2, y: y + h / 2, 'dominant-baseline': 'central', 'text-anchor': 'middle',
+        'font-family': font, 'font-size': size, 'font-weight': 650, fill: stroke, opacity: opacity / 100,
+        'pointer-events': 'none',
+      }, label));
+      if (interactive && item.items) {
+        group.setAttribute('tabindex', '0');
+        group.setAttribute('role', 'button');
+        group.setAttribute('aria-label', 'Open notes: ' + title);
+        group.append(svg('title', {}, title));
+      }
+      break;
+    }
     case 'ellipse':
       shape = svg('ellipse', { cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, ...attrs });
       break;
@@ -550,6 +579,10 @@ export function exportSVG(items) {
 }
 
 export function readBoard(raw) {
+  return validateBoard(raw, true);
+}
+
+function validateBoard(raw, allowNotes) {
   if (raw?.format !== 'fieldnote' || raw.version !== 1 || !Array.isArray(raw.items)) {
     throw new Error('Choose a Fieldnote board file.');
   }
@@ -583,6 +616,12 @@ export function readBoard(raw) {
         || !number(item.weight) || ![item.row, item.column, item.rowSpan, item.colSpan].every(value =>
           Number.isSafeInteger(value) && value >= 0 && value <= 10000) || !item.rowSpan || !item.colSpan))) {
       throw new Error('This board file contains an invalid table cell.');
+    }
+    if (item.type === 'notes') {
+      if (!allowNotes || typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80) {
+        throw new Error('This board file contains an invalid note container.');
+      }
+      validateBoard({ ...item, format: 'fieldnote', version: 1 }, false);
     }
     ids.add(item.id);
     if (labelTypes.has(item.type)) containers.add(item.id);
