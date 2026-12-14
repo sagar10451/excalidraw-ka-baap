@@ -457,28 +457,34 @@ export function renderElement(item, interactive = false) {
       break;
     case 'notes': {
       shape = svg('rect', { x, y, width: w, height: h, rx: 8, ...attrs, 'pointer-events': 'all' });
-      const size = Math.min(22, w / 4, h * .45);
+      const size = Math.min(22, w / 4, h * .42);
+      const lineHeight = size * 1.15;
       const labelWidth = w - Math.min(24, w * .2);
+      const availableHeight = h - Math.min(16, h * .24);
+      const maxLines = lineHeight > 0 ? Math.max(1, Math.floor(availableHeight / lineHeight)) : 1;
       const measure = measureLine(size, 650);
-      const title = item.title ?? 'Notes';
-      let label = title;
-      if (measure(title) > labelWidth) {
-        label = '';
-        for (const { segment } of graphemes.segment(title)) {
-          if (measure(label + segment + '…') > labelWidth) break;
-          label += segment;
-        }
-        label += '…';
+      const title = item.title;
+      const lines = wrapLine(title, labelWidth, measure);
+      if (lines.length > maxLines) {
+        lines.length = maxLines;
+        const last = [...graphemes.segment(lines.at(-1))].map(({ segment }) => segment);
+        while (last.length && measure(last.join('') + '…') > labelWidth) last.pop();
+        lines[lines.length - 1] = last.join('').trimEnd() + '…';
       }
-      group.append(svg('text', {
-        x: x + w / 2, y: y + h / 2, 'dominant-baseline': 'central', 'text-anchor': 'middle',
+      const label = svg('text', {
+        'dominant-baseline': 'central', 'text-anchor': 'middle',
         'font-family': font, 'font-size': size, 'font-weight': 650, fill: stroke, opacity: opacity / 100,
         'pointer-events': 'none',
-      }, label));
+      });
+      lines.forEach((line, index) => label.append(svg('tspan', {
+        x: x + w / 2, y: y + h / 2 + (index - (lines.length - 1) / 2) * lineHeight,
+      }, line)));
+      group.append(label);
       if (interactive && item.items) {
         group.setAttribute('tabindex', '0');
         group.setAttribute('role', 'button');
         group.setAttribute('aria-label', 'Open notes: ' + title);
+        group.setAttribute('aria-description', 'Double-click or press F2 to rename');
         group.append(svg('title', {}, title));
       }
       break;

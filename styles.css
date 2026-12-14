@@ -95,6 +95,15 @@ svg { display: block; }
 .canvas[data-tool="eraser"] #surface, .canvas[data-tool="notes"] #surface { cursor: crosshair; }
 .canvas[data-tool="select"] #elements [data-id], .canvas[data-tool="select"] [data-selection-move] { cursor: move; }
 .canvas[data-tool="select"] #elements [role="button"] { cursor: pointer; }
+#elements [role="button"]:focus { outline: none; }
+#elements [role="button"]:focus-visible > rect {
+  stroke: var(--accent); stroke-width: 3; vector-effect: non-scaling-stroke;
+}
+#note-title-editor {
+  position: absolute; min-height: 36px; transform: translateY(-50%); padding: 5px 10px;
+  border: 1px solid var(--accent); border-radius: 7px; background: white; color: var(--ink);
+  box-shadow: 0 2px 8px #223b3033; outline: 0; font: inherit; font-weight: 650; text-align: center;
+}
 .board-controls { position: absolute; bottom: 22px; left: 20px; display: flex; gap: 9px; }
 .control-group { display: flex; align-items: center; gap: 1px; padding: 3px; background: white; border: 1px solid #e2e7df; border-radius: 9px; box-shadow: 0 2px 6px #2439260c; }
 .board-controls .icon-button { width: 33px; height: 33px; }
@@ -160,13 +169,9 @@ dialog::backdrop { background: #162e2756; }
   display: flex; align-items: center; gap: 10px; padding: 9px 13px;
   border-bottom: 1px solid var(--line);
 }
-.notes-header h2, .notes-header input {
+.notes-header h2 {
   flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 650; color: var(--ink);
-}
-.notes-header h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.notes-header input {
-  width: 100%; border: 1px solid var(--line); border-radius: 6px;
-  padding: 6px 8px; background: #f7f9f6;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #notes-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .notes-action {
@@ -174,11 +179,9 @@ dialog::backdrop { background: #162e2756; }
   background: #2e654b; color: white; font-size: 13px; font-weight: 650;
 }
 .notes-action:hover { background: #244f3b; }
-.notes-action-secondary { border-color: var(--line); background: white; color: #245139; white-space: nowrap; }
-.notes-action-secondary:hover { background: #e3efe5; }
 @media (max-width: 480px) {
   .notes-header { flex-wrap: wrap; gap: 6px; }
-  .notes-header h2, .notes-header input { flex-basis: 100%; }
+  .notes-header h2 { flex-basis: 100%; }
   #notes-status { margin-right: auto; }
 }
 .notes-locked .workspace { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
