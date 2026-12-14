@@ -442,12 +442,12 @@ searchQuery.addEventListener('keydown', event => {
 });
 
 const strokeColors = [
-  ['Ink', '#223b30'], ['Green', '#527a64'], ['Blue', '#3b6587'],
-  ['Purple', '#78588f'], ['Red', '#a04d49'], ['Ochre', '#96703a'],
+  ['Ink', '#223b30'], ['Royal Blue', '#1647ED'], ['Amethyst', '#8226D9'],
+  ['Emerald', '#00895D'], ['Ruby', '#D91E48'], ['Gold', '#A85F00'],
 ];
 const fillColors = [
-  ['Transparent', 'none'], ['Mint', '#e0eddf'], ['Blue', '#dceaf6'],
-  ['Lavender', '#ede8f4'], ['Rose', '#f4dedc'], ['Sand', '#f6ead3'],
+  ['Transparent', 'none'], ['Royal Blue', '#82AEFF'], ['Amethyst', '#C693FF'],
+  ['Emerald', '#43DB9B'], ['Ruby', '#FF7891'], ['Gold', '#FFCC4D'],
 ];
 
 function buildStyles() {
