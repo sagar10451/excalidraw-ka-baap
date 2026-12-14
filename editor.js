@@ -685,6 +685,24 @@ function alignLabels(items) {
 function targetItem(target) {
   return byId(target?.closest('[data-id]')?.dataset.id);
 }
+
+function positionInspector(x) {
+  const panelWidth = parseFloat(getComputedStyle(canvas).getPropertyValue('--sidebar'));
+  $('inspector').classList.toggle('inspector-left', canvas.clientWidth - x < panelWidth + 12);
+}
+
+surface.addEventListener('contextmenu', event => {
+  const item = targetItem(event.target);
+  if (gesture || tool !== 'select' || item?.type !== 'notes') return;
+  event.preventDefault();
+  clearTimeout(pendingNoteOpen);
+  lastCanvasClick = null;
+  selection = new Set(related(item));
+  inspectedId = item.id;
+  positionInspector(screenPoint(event).x);
+  render();
+});
+
 function erase(target) {
   const item = targetItem(target);
   if (item) {
@@ -748,7 +766,11 @@ surface.addEventListener('pointerdown', event => {
       } else openText(at);
       return;
     }
-    if (handle === 'text-width') {
+    if (handle === 'note-width') {
+      selection = new Set([item.id]);
+      inspectedId = null;
+      capture(event, { type: 'note-width', at, previous, item });
+    } else if (handle === 'text-width') {
       const items = board.items.filter(other => selection.has(other.id));
       const box = bounds(items);
       const minimumRight = items.reduce((right, other) => Math.max(right, other.x + minimumTextWidth(other)), -Infinity);
@@ -766,13 +788,14 @@ surface.addEventListener('pointerdown', event => {
       } else {
         if (!selection.has(item.id) && !event.shiftKey) selection.clear();
         ids.forEach(id => selection.add(id));
-        inspectedId = item.id;
-        const panelWidth = parseFloat(getComputedStyle(canvas).getPropertyValue('--sidebar'));
-        const selected = board.items.filter(other => selection.has(other.id));
-        const right = canWrapText(selected)
-          ? selected.reduce((edge, other) => Math.max(edge, view.x + (other.x + other.w) * view.scale), screen.x)
-          : screen.x;
-        $('inspector').classList.toggle('inspector-left', canvas.clientWidth - right < panelWidth + 12);
+        inspectedId = item.type === 'notes' ? null : item.id;
+        if (inspectedId) {
+          const selected = board.items.filter(other => selection.has(other.id));
+          const right = canWrapText(selected)
+            ? selected.reduce((edge, other) => Math.max(edge, view.x + (other.x + other.w) * view.scale), screen.x)
+            : screen.x;
+          positionInspector(right);
+        }
         const openNoteId = item.type === 'notes' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
           ? item.id : null;
         capture(event, { type: 'move', at, previous, click, openNoteId });
@@ -875,6 +898,17 @@ surface.addEventListener('pointermove', event => {
     case 'resize':
       resize(at, event);
       break;
+    case 'note-width': {
+      const { item, previous } = gesture;
+      const delta = at.x - gesture.at.x;
+      if (!gesture.moved && Math.abs(delta) * view.scale < 2) return;
+      gesture.moved = true;
+      const w = Math.max(Math.min(36, item.w), item.w + delta);
+      board = w === item.w ? previous : {
+        ...previous, items: previous.items.map(other => other.id === item.id ? { ...item, w } : other),
+      };
+      break;
+    }
     case 'text-width': {
       const delta = at.x - gesture.at.x;
       if (!gesture.moved && Math.abs(delta) * view.scale < 2) return;

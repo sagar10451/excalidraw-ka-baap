@@ -484,8 +484,18 @@ export function renderElement(item, interactive = false) {
         group.setAttribute('tabindex', '0');
         group.setAttribute('role', 'button');
         group.setAttribute('aria-label', 'Open notes: ' + title);
-        group.setAttribute('aria-description', 'Double-click or press F2 to rename');
+        group.setAttribute('aria-description', 'Double-click or press F2 to rename. Drag the right edge to resize.');
         group.append(svg('title', {}, title));
+        const centerY = y + h / 2;
+        const halfGrip = Math.min(10, h * .25);
+        const edge = {
+          x1: x + w, x2: x + w, y1: centerY - halfGrip, y2: centerY + halfGrip,
+          'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke',
+        };
+        group.append(
+          svg('line', { ...edge, stroke: 'transparent', 'stroke-width': 13, 'data-handle': 'note-width' }),
+          svg('line', { ...edge, class: 'note-width-grip', 'aria-hidden': 'true' }),
+        );
       }
       break;
     }

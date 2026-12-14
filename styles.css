@@ -95,6 +95,14 @@ svg { display: block; }
 .canvas[data-tool="eraser"] #surface, .canvas[data-tool="notes"] #surface { cursor: crosshair; }
 .canvas[data-tool="select"] #elements [data-id], .canvas[data-tool="select"] [data-selection-move] { cursor: move; }
 .canvas[data-tool="select"] #elements [role="button"] { cursor: pointer; }
+#elements [data-handle="note-width"] { pointer-events: none; }
+.canvas[data-tool="select"] #elements [data-handle="note-width"] {
+  pointer-events: stroke; cursor: ew-resize;
+}
+.note-width-grip { visibility: hidden; pointer-events: none; stroke: var(--accent); stroke-width: 4; }
+.canvas[data-tool="select"] #elements [role="button"]:is(:hover,:focus-visible) .note-width-grip {
+  visibility: visible;
+}
 #elements [role="button"]:focus { outline: none; }
 #elements [role="button"]:focus-visible > rect {
   stroke: var(--accent); stroke-width: 3; vector-effect: non-scaling-stroke;
