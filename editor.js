@@ -4,7 +4,7 @@ import {
   labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
   readClipboardTable, tableElements, updateTableCell,
   minimumTextWidth, reflowTextItems,
-  canvasText, pasteWrapCharacters, textAlignment, textDecoration,
+  canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems,
 } from './board.js';
 
 const $ = id => document.getElementById(id);
@@ -130,13 +130,21 @@ function readOnly() {
   return noteSession?.locked === true;
 }
 
-function mainBoard() {
-  if (!noteSession || board === noteSession.original) return noteSession?.board ?? board;
-  const { board: parent, id } = noteSession;
+function parentBoard(scene, session) {
+  if (scene === session.original) return session.board;
+  const { board: parent, id } = session;
   const items = parent.items.map(item => item.id === id
-    ? { ...item, title: board.title, items: board.items, grid: board.grid }
+    ? { ...item, title: scene.title, items: scene.items, grid: scene.grid }
     : item);
   return { ...parent, items };
+}
+
+function mainBoard() {
+  let scene = board;
+  for (let session = noteSession; session; session = session.parent) {
+    scene = parentBoard(scene, session);
+  }
+  return scene;
 }
 
 function notify(message) {
@@ -179,7 +187,7 @@ function history(direction) {
   refreshSearch();
 }
 function chooseTool(value) {
-  if (gesture || readOnly() || (noteSession && value === 'notes')) return;
+  if (gesture || readOnly()) return;
   if (value === 'image') {
     $('image-file').click();
     return;
@@ -194,15 +202,16 @@ function updateNotesHeader() {
   $('notes-heading').textContent = board.title;
   $('notes-status').textContent = locked ? 'Read-only' : 'Editing';
   $('notes-lock').textContent = locked ? 'Unlock' : 'Lock';
+  $('notes-close').setAttribute('aria-label', noteSession.parent ? 'Back to parent notes' : 'Close notes');
   notesDialog.classList.toggle('notes-locked', locked);
   canvas.setAttribute('aria-label', locked ? 'Read-only notes canvas' : 'Notes drawing canvas');
 }
 
 function openNotes(item) {
-  if (!item || noteSession) return;
+  if (!item) return;
   if (!searchPanel.hidden) closeSearch();
   const original = { format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false };
-  noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true };
+  noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true, parent: noteSession };
   board = original;
   selection.clear();
   inspectedId = null;
@@ -210,10 +219,11 @@ function openNotes(item) {
   undo = [];
   redo = [];
   tool = 'hand';
-  workspace.querySelector('[data-tool="notes"]').hidden = true;
-  notesDialog.append(workspace, notice);
   updateNotesHeader();
-  notesDialog.showModal();
+  if (!notesDialog.open) {
+    notesDialog.append(workspace, notice);
+    notesDialog.showModal();
+  }
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
   fit();
   $('notes-close').focus();
@@ -225,19 +235,20 @@ function closeNotes() {
   if (textEditor) textEditor.input.blur();
   if (!searchPanel.hidden) closeSearch();
   const parent = noteSession;
-  const next = mainBoard();
+  const next = parentBoard(board, parent);
   ({ board, view, style, undo, redo } = parent);
-  noteSession = null;
+  noteSession = parent.parent;
   selection.clear();
   inspectedId = null;
   lastCanvasClick = null;
   spaceHeld = false;
-  tool = 'select';
-  notesDialog.before(workspace);
-  notesDialog.after(notice);
-  workspace.querySelector('[data-tool="notes"]').hidden = false;
-  canvas.setAttribute('aria-label', 'Drawing canvas');
-  notesDialog.close();
+  tool = readOnly() ? 'hand' : 'select';
+  if (!noteSession) {
+    notesDialog.before(workspace);
+    notesDialog.after(notice);
+    canvas.setAttribute('aria-label', 'Drawing canvas');
+    notesDialog.close();
+  }
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
   if (next !== board) commit(next);
   else render();
@@ -679,7 +690,7 @@ function renderOverlay() {
 }
 function render() {
   const drawings = board.items.flatMap(item => {
-    if (item.id !== textEditor?.id) return [renderElement(item, !readOnly())];
+    if (item.id !== textEditor?.id) return [renderElement(item, !readOnly() || item.type === 'notes')];
     return item.type === 'table-cell' ? [renderElement({ ...item, text: '' }, true)] : [];
   });
   elements.replaceChildren(...drawings);
@@ -774,9 +785,7 @@ function capture(event, action) {
 }
 
 function captureNotes(rectangle) {
-  const items = board.items.filter(item => item.type === 'text' && !item.labelFor && !item.tableId
-    && item.x >= rectangle.x && item.y >= rectangle.y
-    && item.x + item.w <= rectangle.x + rectangle.w && item.y + item.h <= rectangle.y + rectangle.h);
+  const items = enclosedItems(board.items, rectangle);
   const captured = new Set(items.map(item => item.id));
   const note = {
     ...rectangle, title: 'Notes', grid: board.grid, fill: rectangle.fill === 'none' ? '#e3efe5' : rectangle.fill,
@@ -799,7 +808,8 @@ surface.addEventListener('pointerdown', event => {
   const lastClick = lastCanvasClick;
   lastCanvasClick = null;
   if (event.button === 1 || spaceHeld || tool === 'hand' || readOnly()) {
-    capture(event, { type: 'pan', screen, view });
+    const openNoteId = readOnly() && event.button === 0 && item?.type === 'notes' ? item.id : null;
+    capture(event, { type: 'pan', screen, view, openNoteId });
   } else if (tool === 'eraser') {
     capture(event, { type: 'erase', previous });
     erase(event.target);
@@ -920,6 +930,10 @@ surface.addEventListener('pointermove', event => {
   const at = worldPoint(screen);
   switch (gesture.type) {
     case 'pan':
+      if (gesture.openNoteId && !gesture.moved) {
+        if (Math.hypot(screen.x - gesture.screen.x, screen.y - gesture.screen.y) < 3) return;
+        gesture.moved = true;
+      }
       view = { ...gesture.view, x: gesture.view.x + screen.x - gesture.screen.x, y: gesture.view.y + screen.y - gesture.screen.y };
       applyView();
       return;
@@ -1040,9 +1054,12 @@ function endGesture(cancelled) {
     return;
   }
   if (action.openNoteId && !action.moved) {
-    pendingNoteOpen = setTimeout(() => {
-      if (!gesture && tool === 'select' && !textEditor && !renamingNoteId) openNotes(byId(action.openNoteId));
-    }, noteClickDelay);
+    if (readOnly()) openNotes(byId(action.openNoteId));
+    else {
+      pendingNoteOpen = setTimeout(() => {
+        if (!gesture && tool === 'select' && !textEditor && !renamingNoteId) openNotes(byId(action.openNoteId));
+      }, noteClickDelay);
+    }
     return;
   }
   if (action.clearOnClick && !action.moved) selection.clear();
@@ -1263,10 +1280,6 @@ function removeSelected() {
   commitItems(remaining);
 }
 function pasteItems(items) {
-  if (noteSession && items.some(item => item.type === 'notes')) {
-    notify('Note containers can only be pasted on the main canvas.');
-    return items;
-  }
   const groupIds = new Map();
   const listIds = new Map();
   const tableIds = new Map();
@@ -1495,18 +1508,18 @@ document.addEventListener('keydown', event => {
   }
   if (isEditing(event.target)) return;
   if (noteSession && key === 'escape' && !gesture) return;
-  if (readOnly()) return;
-  if (!noteSession && !modifier && !gesture && ['enter', ' ', 'f2'].includes(key)) {
+  if (!modifier && !gesture && ['enter', ' ', 'f2'].includes(key)) {
     const focused = targetItem(event.target);
     const selectedNote = selection.size === 1 ? byId([...selection][0]) : null;
     const note = focused ?? (key !== ' ' && event.target === canvas ? selectedNote : null);
-    if (note?.type === 'notes') {
+    if (note?.type === 'notes' && (key !== 'f2' || !readOnly())) {
       event.preventDefault();
       if (key === 'f2') startNoteRename(note);
       else openNotes(note);
       return;
     }
   }
+  if (readOnly()) return;
   lastCanvasClick = null;
   if (event.key === 'Escape') {
     if (gesture) endGesture(true);

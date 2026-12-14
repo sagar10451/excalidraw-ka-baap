@@ -597,6 +597,41 @@ export function bounds(items) {
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
+export function enclosedItems(items, rectangle) {
+  const parents = new Map(items.map(item => [item.id, item.id]));
+  function root(id) {
+    while (id !== parents.get(id)) {
+      const parent = parents.get(id);
+      parents.set(id, parents.get(parent));
+      id = parents.get(id);
+    }
+    return id;
+  }
+  function join(a, b) {
+    parents.set(root(a), root(b));
+  }
+  const groups = new Map();
+  const tables = new Map();
+  for (const item of items) {
+    for (const [key, map] of [[item.group, groups], [item.tableId, tables]]) {
+      if (!key) continue;
+      if (map.has(key)) join(item.id, map.get(key));
+      else map.set(key, item.id);
+    }
+    if (parents.has(item.labelFor)) join(item.id, item.labelFor);
+  }
+
+  const tolerance = 1e-6;
+  const outside = new Set();
+  for (const item of items) {
+    const box = bounds([item]);
+    if (box.x < rectangle.x - tolerance || box.y < rectangle.y - tolerance
+      || box.x + box.w > rectangle.x + rectangle.w + tolerance
+      || box.y + box.h > rectangle.y + rectangle.h + tolerance) outside.add(root(item.id));
+  }
+  return items.filter(item => !outside.has(root(item.id)));
+}
+
 export function exportSVG(items) {
   const { x, y, w, h } = bounds(items) ?? { x: 0, y: 0, w: 640, h: 400 };
   const root = svg('svg', { viewBox: [x - 24, y - 24, w + 48, h + 48].join(' '), width: w + 48, height: h + 48 });
@@ -606,10 +641,16 @@ export function exportSVG(items) {
 }
 
 export function readBoard(raw) {
-  return validateBoard(raw, true);
+  const nested = [];
+  const board = validateBoard(raw, nested);
+  while (nested.length) {
+    const note = nested.pop();
+    validateBoard({ format: 'fieldnote', version: 1, items: note.items }, nested);
+  }
+  return board;
 }
 
-function validateBoard(raw, allowNotes) {
+function validateBoard(raw, nested) {
   if (raw?.format !== 'fieldnote' || raw.version !== 1 || !Array.isArray(raw.items)) {
     throw new Error('Choose a Fieldnote board file.');
   }
@@ -648,10 +689,10 @@ function validateBoard(raw, allowNotes) {
       throw new Error('This board file contains an invalid table cell.');
     }
     if (item.type === 'notes') {
-      if (!allowNotes || typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80) {
+      if (typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 || !Array.isArray(item.items)) {
         throw new Error('This board file contains an invalid note container.');
       }
-      validateBoard({ ...item, format: 'fieldnote', version: 1 }, false);
+      nested.push(item);
     }
     ids.add(item.id);
     if (labelTypes.has(item.type)) containers.add(item.id);
