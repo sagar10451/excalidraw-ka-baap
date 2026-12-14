@@ -4,7 +4,7 @@ import {
   labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
   readClipboardTable, tableElements, updateTableCell,
   minimumTextWidth, reflowTextItems,
-  canvasText, pasteWrapCharacters,
+  canvasText, pasteWrapCharacters, textAlignment, textDecoration,
 } from './board.js';
 
 const $ = id => document.getElementById(id);
@@ -498,6 +498,61 @@ function acceptsStyle(item, key) {
   return true;
 }
 
+const textSizeInput = $('text-size');
+const textAlignmentInput = $('text-alignment');
+const textMarkButtons = [...$('text-properties').querySelectorAll('[data-text-mark]')];
+const textMarkShortcuts = new Map([['b', 'bold'], ['i', 'italic'], ['u', 'underline']]);
+
+function selectedText() {
+  return board.items.filter(item => item.type === 'text' && selection.has(item.id));
+}
+
+function hasTextMark(item, mark) {
+  return mark === 'bold' ? item.weight >= 600 : item[mark] === true;
+}
+
+function formatText(items, changes) {
+  if (readOnly() || gesture || !items.length) return;
+  const ids = new Set(items.map(item => item.id));
+  if (!items.some(item => Object.entries(changes).some(([key, value]) => item[key] !== value))) return;
+  const updated = board.items.map(item => ids.has(item.id) ? sizeTextItem({ ...item, ...changes }) : item);
+  commitItems(alignLabels(updated));
+}
+
+function toggleTextMark(mark, items = selectedText()) {
+  const enabled = !items.every(item => hasTextMark(item, mark));
+  formatText(items, mark === 'bold' ? { weight: enabled ? 700 : 500 } : { [mark]: enabled });
+}
+
+function renderTextProperties(items) {
+  $('text-properties').hidden = !items.length;
+  if (!items.length) return;
+  for (const button of textMarkButtons) {
+    const values = items.map(item => hasTextMark(item, button.dataset.textMark));
+    button.setAttribute('aria-pressed', values.every(Boolean) ? 'true' : values.some(Boolean) ? 'mixed' : 'false');
+  }
+  const [first] = items;
+  const alignment = textAlignment(first);
+  textSizeInput.value = items.every(item => item.size === first.size) ? first.size : '';
+  textAlignmentInput.value = items.every(item => textAlignment(item) === alignment) ? alignment : '';
+}
+
+for (const button of textMarkButtons) {
+  button.addEventListener('click', () => toggleTextMark(button.dataset.textMark));
+}
+textSizeInput.addEventListener('change', () => {
+  if (textSizeInput.validity.valid && Number.isFinite(textSizeInput.valueAsNumber)) {
+    formatText(selectedText(), { size: textSizeInput.valueAsNumber });
+  }
+  renderTextProperties(selectedText());
+});
+textSizeInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter') textSizeInput.blur();
+});
+textAlignmentInput.addEventListener('change', () => {
+  if (textAlignmentInput.value) formatText(selectedText(), { align: textAlignmentInput.value });
+});
+
 function inspectedListItem() {
   const item = byId(inspectedId);
   if (!item) return null;
@@ -533,6 +588,7 @@ function renderUI() {
   if (listStyle) $('list-style').value = listStyle;
   $('selection-actions').hidden = !selection.size;
   const selected = board.items.filter(item => selection.has(item.id));
+  renderTextProperties(selected.filter(item => item.type === 'text'));
   for (const [key, id] of Object.entries({ stroke: 'stroke-colors', fill: 'fill-colors', width: 'width-controls', pattern: 'pattern-controls' })) {
     const matching = selected.filter(item => acceptsStyle(item, key));
     const current = selection.size ? matching[0]?.[key] : style[key];
@@ -977,6 +1033,8 @@ function endGesture(cancelled) {
         related(item).forEach(id => selection.add(id));
       }
     }
+    inspectedId = selectedText()[0]?.id ?? null;
+    positionInspector(view.x + (x + w) * view.scale);
   } else if (action.previous && action.previous !== board) {
     commit(board, action.previous);
     return;
@@ -1064,11 +1122,14 @@ function openText(at, existing, container) {
   input.style.fontSize = size * view.scale + 'px';
   input.style.fontWeight = weight;
   input.style.color = existing?.stroke ?? style.stroke;
+  input.style.fontStyle = existing?.italic ? 'italic' : 'normal';
+  input.style.textDecoration = textDecoration(existing ?? {});
   if (center) input.style.textAlign = 'center';
+  if (existing?.align) input.style.textAlign = existing.align;
   function sizeInput() {
     const width = existing?.wrapWidth ?? (wrapCharacters
-      ? sizeTextItem({ text: input.value, size, weight, wrapCharacters }).w
-      : measureText(input.value, size, weight).w);
+      ? sizeTextItem({ text: input.value, size, weight, wrapCharacters, italic: existing?.italic }).w
+      : measureText(input.value, size, weight, existing?.italic).w);
     const textWidth = Math.max(140, width * view.scale + (existing?.wrapWidth || wrapCharacters ? 6 : 30));
     const displayWidth = Math.min(textWidth, Math.max(100, canvas.clientWidth - 10));
     const start = center ? center.x * view.scale + view.x - displayWidth / 2 : left;
@@ -1402,6 +1463,7 @@ const keyRows = [
   ['Pan temporarily', 'Space + drag'], ['Undo / redo', 'Ctrl/⌘ Z / Shift Z'],
   ['Duplicate', 'Ctrl/⌘ D'], ['Group / ungroup', 'Ctrl/⌘ G / Shift G'],
   ['Select everything', 'Ctrl/⌘ A'], ['Delete selection', 'Backspace / Delete'],
+  ['Bold / Italic / Underline', 'Ctrl/⌘ B / I / U'],
   ['Add or edit text', 'Double-click'], ['Finish editing text', 'Ctrl/⌘ Enter'], ['Find text on canvas', 'Ctrl/⌘ F'], ['Zoom to fit', '1'],
 ];
 for (const [label, keys] of keyRows) {
@@ -1458,10 +1520,15 @@ document.addEventListener('keydown', event => {
   }
   if (gesture) return;
   if (modifier) {
-    if (key === 'z' || key === 'y') history(event.shiftKey || key === 'y' ? 'redo' : 'undo');
+    if (!event.altKey && !event.shiftKey && textMarkShortcuts.has(key)) {
+      const items = selectedText();
+      if (!items.length) return;
+      toggleTextMark(textMarkShortcuts.get(key), items);
+    } else if (key === 'z' || key === 'y') history(event.shiftKey || key === 'y' ? 'redo' : 'undo');
     else if (key === 'a') {
       tool = 'select';
       selection = new Set(board.items.map(item => item.id));
+      inspectedId = selectedText()[0]?.id ?? null;
       render();
     } else if (key === 'd' && selection.size) pasteItems(board.items.filter(item => selection.has(item.id)));
     else if (key === 'g' && selection.size) setGroup(event.shiftKey ? undefined : crypto.randomUUID());

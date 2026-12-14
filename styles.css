@@ -138,6 +138,14 @@ svg { display: block; }
 .swatch.transparent { background: linear-gradient(135deg, white 47%, #a47368 48%, #a47368 52%, white 53%); }
 .swatch[aria-pressed="true"] { outline: 1.5px solid #4a7a5f; outline-offset: 2px; }
 .segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border: 1px solid var(--line); border-radius: 8px; background: #f6f8f5; }
+.text-mark-controls { grid-template-columns: repeat(4, 1fr); }
+.text-mark-controls button[aria-pressed="mixed"] { background: #dce9df; color: var(--accent); }
+.text-format-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.text-format-fields label { min-width: 0; font-size: 12px; font-weight: 650; }
+.text-format-fields input, .text-format-fields select {
+  display: block; width: 100%; min-height: 31px; margin-top: 4px; padding: 3px 6px;
+  border: 1px solid var(--line); border-radius: 6px; background: #f6f8f5; font: inherit; color: var(--ink);
+}
 .segmented button { display: grid; place-items: center; min-height: 28px; border-radius: 5px; }
 .segmented button[aria-pressed="true"] { background: white; box-shadow: 0 1px 4px #28453326; color: #235c42; }
 .segmented button:hover { color: #2b7951; }

@@ -88,6 +88,24 @@
     </section>
     <aside id="inspector" class="inspector" aria-label="Properties" hidden>
       <div class="inspector-heading"><h1>Properties</h1><span id="properties-icon"></span></div>
+      <section id="text-properties" class="property" hidden>
+        <h2>Text formatting</h2>
+        <div class="segmented text-mark-controls" role="group" aria-label="Text styles">
+          <button type="button" data-text-mark="bold" aria-label="Bold" title="Bold (Ctrl/⌘ B)"><strong>B</strong></button>
+          <button type="button" data-text-mark="italic" aria-label="Italic" title="Italic (Ctrl/⌘ I)"><em>I</em></button>
+          <button type="button" data-text-mark="underline" aria-label="Underline" title="Underline (Ctrl/⌘ U)"><u>U</u></button>
+          <button type="button" data-text-mark="strikethrough" aria-label="Strikethrough" title="Strikethrough"><s>S</s></button>
+        </div>
+        <div class="text-format-fields">
+          <label>Size <input id="text-size" type="number" min="1" max="1000" step="any" placeholder="Mixed"></label>
+          <label>Align <select id="text-alignment">
+            <option value="" disabled>Mixed</option>
+            <option value="left">Left</option>
+            <option value="center">Center</option>
+            <option value="right">Right</option>
+          </select></label>
+        </div>
+      </section>
       <section id="list-properties" class="property" hidden>
         <label class="property-label" for="list-style">List style</label>
         <select id="list-style">

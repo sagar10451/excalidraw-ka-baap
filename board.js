@@ -26,13 +26,13 @@ export function make(type, properties = {}, style = defaultStyle) {
 }
 
 const textMetrics = document.createElement('canvas').getContext('2d');
-function measureLine(size, weight) {
-  textMetrics.font = weight + ' ' + size + 'px ' + font;
+function measureLine(size, weight, italic = false) {
+  textMetrics.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + font;
   return line => textMetrics.measureText(line).width;
 }
 
-export function measureText(text, size = 24, weight = 500) {
-  const measure = measureLine(size, weight);
+export function measureText(text, size = 24, weight = 500, italic = false) {
+  const measure = measureLine(size, weight, italic);
   const lines = text.split('\n');
   return {
     w: lines.reduce((max, line) => Math.max(max, measure(line)), 1),
@@ -247,7 +247,7 @@ function textLinePrefix(line) {
 
 function textRows(item, text) {
   if (!item.wrapWidth && !item.wrapCharacters) return text.split('\n').map(line => ({ line, inset: 0 }));
-  const measure = measureLine(item.size, item.weight);
+  const measure = measureLine(item.size, item.weight, item.italic);
   const count = value => Array.from(graphemes.segment(value)).length;
   const measureWrap = item.wrapWidth ? measure : count;
   return text.replace(/\t/g, '    ').split('\n').flatMap(line => {
@@ -263,18 +263,26 @@ function textRows(item, text) {
 
 export function sizeTextItem(item) {
   const text = formattedText(item);
-  if (!item.wrapWidth && !item.wrapCharacters) return { ...item, ...measureText(text, item.size, item.weight) };
+  if (!item.wrapWidth && !item.wrapCharacters) return { ...item, ...measureText(text, item.size, item.weight, item.italic) };
   const rows = textRows(item, text);
-  const measure = measureLine(item.size, item.weight);
+  const measure = measureLine(item.size, item.weight, item.italic);
   const width = item.wrapWidth ?? rows.reduce((max, row) => Math.max(max, row.inset + measure(row.line)), 1);
   return { ...item, w: width, h: rows.length * item.size * 1.25 };
 }
 
 export function minimumTextWidth(item) {
-  const measure = measureLine(item.size, item.weight);
+  const measure = measureLine(item.size, item.weight, item.italic);
   const prefixWidth = formattedText(item).replace(/\t/g, '    ').split('\n')
     .reduce((max, line) => Math.max(max, measure(textLinePrefix(line))), 0);
   return prefixWidth + item.size * 3;
+}
+
+export function textAlignment(item) {
+  return item.align ?? (item.labelFor && !item.wrapCharacters ? 'center' : 'left');
+}
+
+export function textDecoration(item) {
+  return [item.underline && 'underline', item.strikethrough && 'line-through'].filter(Boolean).join(' ') || 'none';
 }
 
 export function reflowTextItems(items, right) {
@@ -524,14 +532,16 @@ export function renderElement(item, interactive = false) {
       }
       break;
     }
-    case 'text':
+    case 'text': {
       if (interactive) group.append(svg('rect', { x, y, width: w, height: h, fill: 'transparent' }));
-      const centered = item.labelFor && !item.wrapCharacters;
-      const textX = centered ? x + w / 2 : x;
+      const alignment = textAlignment(item);
+      const factor = { left: 0, center: .5, right: 1 }[alignment];
+      const textX = x + w * factor;
       shape = svg('text', {
         x: textX, y: y + item.size, fill: stroke, 'font-family': font, 'font-size': item.size,
         'font-weight': item.weight, opacity: opacity / 100, 'xml:space': 'preserve', style: 'white-space: pre',
-        'text-anchor': centered ? 'middle' : 'start',
+        'font-style': item.italic ? 'italic' : 'normal', 'text-decoration': textDecoration(item),
+        'text-anchor': { left: 'start', center: 'middle', right: 'end' }[alignment],
       });
       if (item.labelBackdrop === true) {
         shape.setAttribute('stroke', '#f7f8f4');
@@ -539,9 +549,10 @@ export function renderElement(item, interactive = false) {
         shape.setAttribute('paint-order', 'stroke');
       }
       textRows(item, formattedText(item)).forEach(({ line, inset }, index) => {
-        shape.append(svg('tspan', { x: textX + inset, y: y + item.size + index * item.size * 1.25 }, line));
+        shape.append(svg('tspan', { x: textX + inset * (1 - factor), y: y + item.size + index * item.size * 1.25 }, line));
       });
       break;
+    }
     case 'image':
       shape = svg('image', { x, y, width: w, height: h, href: item.src, opacity: opacity / 100, preserveAspectRatio: 'none' });
       break;
@@ -614,6 +625,9 @@ function validateBoard(raw, allowNotes) {
       || !color.test(item.stroke) || !color.test(item.fill) || !['solid', 'dashed', 'dotted'].includes(item.pattern)
       || (pointTypes.has(item.type) && (!Array.isArray(item.points) || !item.points.length || !item.points.every(pair)))
       || (item.type === 'text' && (typeof item.text !== 'string' || !number(item.size) || item.size < 1 || !number(item.weight)))
+      || (item.align !== undefined && (item.type !== 'text' || !['left', 'center', 'right'].includes(item.align)))
+      || [item.italic, item.underline, item.strikethrough].some(value =>
+        value !== undefined && (item.type !== 'text' || typeof value !== 'boolean'))
       || (item.wrapWidth !== undefined && (item.type !== 'text' || item.labelFor || item.tableId
         || !number(item.wrapWidth) || item.wrapWidth <= 0))
       || (item.wrapCharacters !== undefined && (item.type !== 'text' || !Number.isSafeInteger(item.wrapCharacters)
