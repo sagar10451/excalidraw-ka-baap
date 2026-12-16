@@ -146,6 +146,21 @@
       <button id="notes-lock" class="notes-action" type="button">Unlock</button>
       <button id="notes-close" class="icon-button" type="button" aria-label="Close notes"></button>
     </header>
+    <section class="revision-tracker" aria-label="Revision tracker">
+      <div class="revision-controls">
+        <button id="revision-toggle" class="notes-action" type="button">Start Revision</button>
+        <output id="revision-timer" role="timer" aria-label="Revision elapsed time" hidden>00:00:00</output>
+      </div>
+      <div class="revision-metrics">
+        <div><span>Personal Best</span><strong id="revision-best">—</strong></div>
+        <div><span>Last Revision</span><strong id="revision-last">—</strong></div>
+        <div><span>Total Revisions</span><strong id="revision-count">0</strong></div>
+      </div>
+      <details id="revision-history" class="revision-history" hidden>
+        <summary>History</summary>
+        <ol id="revision-entries"></ol>
+      </details>
+    </section>
   </dialog>
   <input type="file" id="board-file" accept=".fieldnote,.json,application/json" hidden>
   <dialog id="help-dialog">

@@ -5,6 +5,7 @@ import {
   readClipboardTable, tableElements, updateTableCell,
   minimumTextWidth, reflowTextItems,
   canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems, calendarDay, noteMinimumSize,
+  revisionDuration, bestRevisionTime, revisionElapsed,
 } from './board.js';
 
 const $ = id => document.getElementById(id);
@@ -133,12 +134,12 @@ function readOnly() {
 function parentBoard(scene, session) {
   if (scene === session.original) return session.board;
   const { board: parent, id } = session;
-  const { title, items: contents, grid, done, revisedAt } = scene;
+  const { title, items: contents, grid, done, revisedAt, revisionStartedAt, revisionHistory } = scene;
   const items = parent.items.map(item => {
     if (item.id !== id) return item;
     const minimum = noteMinimumSize(scene);
     return {
-      ...item, title, items: contents, grid, done, revisedAt,
+      ...item, title, items: contents, grid, done, revisedAt, revisionStartedAt, revisionHistory,
       w: Math.max(item.w, minimum.w), h: Math.max(item.h, minimum.h),
     };
   });
@@ -175,6 +176,7 @@ function commit(next, previous = board) {
   board = { ...next, items: compactListOrder(next.items) };
   persist();
   render();
+  if (noteSession) updateRevisionTracker();
   if (next.items !== previous.items) refreshSearch();
 }
 function commitItems(items) {
@@ -190,6 +192,7 @@ function history(direction) {
   selection.clear();
   persist();
   render();
+  if (noteSession) updateRevisionTracker();
   refreshSearch();
 }
 function chooseTool(value) {
@@ -214,12 +217,58 @@ function updateNotesHeader() {
   canvas.setAttribute('aria-label', locked ? 'Read-only notes canvas' : 'Notes drawing canvas');
 }
 
+const revisionDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const revisionPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
+let displayedRevisionHistory;
+
+function updateRevisionTimer() {
+  if (!noteSession || board.revisionStartedAt === undefined) return;
+  const output = $('revision-timer');
+  const elapsed = revisionDuration(revisionElapsed(board.revisionStartedAt));
+  if (output.textContent !== elapsed) output.textContent = elapsed;
+}
+
+function updateRevisionTracker() {
+  const running = board.revisionStartedAt !== undefined;
+  $('revision-toggle').textContent = running ? 'Finish Revision' : 'Start Revision';
+  $('revision-timer').hidden = !running;
+  updateRevisionTimer();
+
+  const history = board.revisionHistory;
+  if (history === displayedRevisionHistory) return;
+  displayedRevisionHistory = history;
+  const entries = history ?? [];
+  const first = entries[0];
+  const last = entries.at(-1);
+  $('revision-count').textContent = entries.length;
+  $('revision-best').textContent = last ? revisionDuration(bestRevisionTime(entries)) : '—';
+  $('revision-last').textContent = last
+    ? revisionDuration(last.durationSeconds) + ' · ' + revisionDate.format(last.finishedAt)
+    : '—';
+  $('revision-history').hidden = !entries.length;
+  const rows = entries.map((entry, index) => {
+    const row = document.createElement('li');
+    const date = document.createElement('time');
+    date.dateTime = new Date(entry.finishedAt).toISOString();
+    date.textContent = revisionDate.format(entry.finishedAt);
+    const duration = document.createElement('strong');
+    duration.textContent = revisionDuration(entry.durationSeconds);
+    const comparison = document.createElement('span');
+    const change = (first.durationSeconds - entry.durationSeconds) / first.durationSeconds;
+    comparison.textContent = index === 0 ? 'Baseline' : change === 0 ? 'Same as first'
+      : revisionPercent.format(Math.abs(change)) + (change > 0 ? ' faster' : ' slower');
+    row.append(date, duration, comparison);
+    return row;
+  });
+  $('revision-entries').replaceChildren(...rows.reverse());
+}
+
 function openNotes(item) {
   if (!item) return;
   if (!searchPanel.hidden) closeSearch();
   const original = {
     format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false,
-    done: item.done, revisedAt: item.revisedAt,
+    done: item.done, revisedAt: item.revisedAt, revisionStartedAt: item.revisionStartedAt, revisionHistory: item.revisionHistory,
   };
   noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true, parent: noteSession };
   board = original;
@@ -230,6 +279,8 @@ function openNotes(item) {
   redo = [];
   tool = 'hand';
   updateNotesHeader();
+  $('revision-history').open = false;
+  updateRevisionTracker();
   if (!notesDialog.open) {
     notesDialog.append(workspace, notice);
     notesDialog.showModal();
@@ -261,7 +312,10 @@ function closeNotes() {
   }
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
   if (next !== board) commit(next);
-  else render();
+  else {
+    render();
+    if (noteSession) updateRevisionTracker();
+  }
   const trigger = [...elements.querySelectorAll('[data-id]')].find(node => node.dataset.id === parent.id);
   (trigger ?? canvas).focus({ preventScroll: true });
 }
@@ -274,6 +328,23 @@ $('notes-revised').addEventListener('click', () => {
   commit({ ...board, revisedAt: Date.now() });
   notify('Marked revised today.');
 });
+$('revision-toggle').addEventListener('click', () => {
+  const now = Date.now();
+  const startedAt = board.revisionStartedAt;
+  if (startedAt === undefined) {
+    commit({ ...board, revisionStartedAt: now });
+    return;
+  }
+  const history = board.revisionHistory ?? [];
+  const durationSeconds = Math.max(1, revisionElapsed(startedAt, now));
+  const newBest = history.length > 0 && durationSeconds < bestRevisionTime(history);
+  commit({
+    ...board, revisedAt: now, revisionStartedAt: undefined,
+    revisionHistory: [...history, { finishedAt: now, durationSeconds }],
+  });
+  notify(newBest ? '🎉 New Personal Best!' : 'Revision saved.');
+});
+setInterval(updateRevisionTimer, 250);
 function positionNoteTitleInput() {
   const item = byId(renamingNoteId);
   if (!item) return;
