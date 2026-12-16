@@ -196,6 +196,9 @@ dialog::backdrop { background: #162e2756; }
   background: #2e654b; color: white; font-size: 13px; font-weight: 650;
 }
 .notes-action:hover { background: #244f3b; }
+.notes-status-action { border-color: var(--line); background: #f7faf7; color: #214e39; }
+.notes-status-action:hover { background: #e7f2e9; }
+.notes-status-action[aria-pressed="true"] { border-color: #85bb95; background: #daf2df; }
 @media (max-width: 480px) {
   .notes-header { flex-wrap: wrap; gap: 6px; }
   .notes-header h2 { flex-basis: 100%; }

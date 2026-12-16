@@ -4,7 +4,7 @@ import {
   labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
   readClipboardTable, tableElements, updateTableCell,
   minimumTextWidth, reflowTextItems,
-  canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems,
+  canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems, calendarDay, noteMinimumSize,
 } from './board.js';
 
 const $ = id => document.getElementById(id);
@@ -133,9 +133,15 @@ function readOnly() {
 function parentBoard(scene, session) {
   if (scene === session.original) return session.board;
   const { board: parent, id } = session;
-  const items = parent.items.map(item => item.id === id
-    ? { ...item, title: scene.title, items: scene.items, grid: scene.grid }
-    : item);
+  const { title, items: contents, grid, done, revisedAt } = scene;
+  const items = parent.items.map(item => {
+    if (item.id !== id) return item;
+    const minimum = noteMinimumSize(scene);
+    return {
+      ...item, title, items: contents, grid, done, revisedAt,
+      w: Math.max(item.w, minimum.w), h: Math.max(item.h, minimum.h),
+    };
+  });
   return { ...parent, items };
 }
 
@@ -201,6 +207,7 @@ function updateNotesHeader() {
   const locked = readOnly();
   $('notes-heading').textContent = board.title;
   $('notes-status').textContent = locked ? 'Read-only' : 'Editing';
+  $('notes-done').setAttribute('aria-pressed', String(board.done === true));
   $('notes-lock').textContent = locked ? 'Unlock' : 'Lock';
   $('notes-close').setAttribute('aria-label', noteSession.parent ? 'Back to parent notes' : 'Close notes');
   notesDialog.classList.toggle('notes-locked', locked);
@@ -210,7 +217,10 @@ function updateNotesHeader() {
 function openNotes(item) {
   if (!item) return;
   if (!searchPanel.hidden) closeSearch();
-  const original = { format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false };
+  const original = {
+    format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false,
+    done: item.done, revisedAt: item.revisedAt,
+  };
   noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true, parent: noteSession };
   board = original;
   selection.clear();
@@ -257,6 +267,13 @@ function closeNotes() {
 }
 
 $('notes-close').addEventListener('click', closeNotes);
+$('notes-done').addEventListener('click', () => {
+  commit({ ...board, done: !board.done });
+});
+$('notes-revised').addEventListener('click', () => {
+  commit({ ...board, revisedAt: Date.now() });
+  notify('Marked revised today.');
+});
 function positionNoteTitleInput() {
   const item = byId(renamingNoteId);
   if (!item) return;
@@ -919,6 +936,13 @@ function resize(at, event) {
       return sizeTextItem(next);
     }
     if (item.type === 'table-cell') next.size = Math.max(1, item.size * sx);
+    if (item.type === 'notes') {
+      const minimum = noteMinimumSize(item);
+      next.w = Math.max(next.w, minimum.w);
+      next.h = Math.max(next.h, minimum.h);
+      if (!edgeX) next.x += item.w * sx - next.w;
+      if (!edgeY) next.y += item.h * sy - next.h;
+    }
     return next;
   });
   board = { ...previous, items: alignLabels(items) };
@@ -973,7 +997,8 @@ surface.addEventListener('pointermove', event => {
       const delta = at.x - gesture.at.x;
       if (!gesture.moved && Math.abs(delta) * view.scale < 2) return;
       gesture.moved = true;
-      const w = Math.max(Math.min(36, item.w), item.w + delta);
+      const minimum = Math.max(Math.min(36, item.w), noteMinimumSize(item).w);
+      const w = Math.max(minimum, item.w + delta);
       board = w === item.w ? previous : {
         ...previous, items: previous.items.map(other => other.id === item.id ? { ...item, w } : other),
       };
@@ -1618,6 +1643,20 @@ document.addEventListener('paste', event => {
 buildStyles();
 fit();
 persist();
+
+let displayedDay = calendarDay();
+function refreshRevisionAges() {
+  const today = calendarDay();
+  if (today === displayedDay || gesture || textEditor || renamingNoteId) return;
+  displayedDay = today;
+  const focusedId = document.activeElement?.dataset.id;
+  render();
+  if (focusedId) {
+    [...elements.children].find(node => node.dataset.id === focusedId)?.focus({ preventScroll: true });
+  }
+}
+setInterval(refreshRevisionAges, 60_000);
+document.addEventListener('visibilitychange', refreshRevisionAges);
 
 let canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
 new ResizeObserver(() => {

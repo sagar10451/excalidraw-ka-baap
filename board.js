@@ -450,6 +450,42 @@ export function updateTableCell(items, cell, text) {
   return items.map(item => byId.get(item.id) ?? item);
 }
 
+export function calendarDay(date = new Date()) {
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+}
+
+export function revisionAppearance(timestamp, today = calendarDay()) {
+  const age = Math.max(0, today - calendarDay(new Date(timestamp)));
+  let bright = [36, 231, 118];
+  let aged = [91, 138, 100];
+  let progress = (age - 1) / 9;
+  if (age > 20) {
+    bright = [255, 78, 89];
+    aged = [136, 22, 42];
+    progress = (age - 21) / 9;
+  } else if (age > 10) {
+    bright = [255, 166, 35];
+    aged = [181, 112, 56];
+    progress = (age - 11) / 9;
+  }
+  const fraction = Math.max(0, Math.min(1, progress));
+  const channels = bright.map((channel, index) => Math.round(channel + (aged[index] - channel) * fraction));
+  const linear = channels.map(channel => {
+    const value = channel / 255;
+    return value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4;
+  });
+  const luminance = .2126 * linear[0] + .7152 * linear[1] + .0722 * linear[2];
+  const fill = '#' + channels.map(channel => channel.toString(16).padStart(2, '0')).join('');
+  const label = 'Last revised ' + (age === 0 ? 'today' : age + (age === 1 ? ' day ago' : ' days ago'));
+  return { fill, label, ink: luminance >= .18 ? '#000000' : '#ffffff' };
+}
+
+export function noteMinimumSize(note) {
+  if (note.revisedAt !== undefined) return { w: 182, h: 76 };
+  if (note.done) return { w: 108, h: 40 };
+  return { w: 0, h: 0 };
+}
+
 export function renderElement(item, interactive = false) {
   const { x, y, w, h, fill, stroke, width, pattern, opacity } = item;
   const attrs = {
@@ -464,11 +500,22 @@ export function renderElement(item, interactive = false) {
       shape = svg('rect', { x, y, width: w, height: h, rx: item.radius ?? 7, ...attrs });
       break;
     case 'notes': {
-      shape = svg('rect', { x, y, width: w, height: h, rx: 8, ...attrs, 'pointer-events': 'all' });
-      const size = Math.min(22, w / 4, h * .42);
+      const revision = item.revisedAt === undefined ? null : revisionAppearance(item.revisedAt);
+      const ink = revision?.ink ?? stroke;
+      shape = svg('rect', {
+        x, y, width: w, height: h, rx: 8, ...attrs, fill: revision?.fill ?? fill, 'pointer-events': 'all',
+      });
+      const padding = Math.min(12, w * .1);
+      const badge = item.done ? Math.min(23, w / 5, h * .45) : 0;
+      const titleLeft = x + padding + (badge ? badge + padding / 2 : 0);
+      const labelWidth = Math.max(0, x + w - padding - titleLeft);
+      const titleX = titleLeft + labelWidth / 2;
+      const captionSize = revision ? Math.min(12, h / 5, (w - padding * 2) / 13) : 0;
+      const titleHeight = h - captionSize * 1.6;
+      const titleY = y + titleHeight / 2;
+      const size = Math.min(22, labelWidth / 3, titleHeight * .48);
       const lineHeight = size * 1.15;
-      const labelWidth = w - Math.min(24, w * .2);
-      const availableHeight = h - Math.min(16, h * .24);
+      const availableHeight = titleHeight - Math.min(12, titleHeight * .2);
       const maxLines = lineHeight > 0 ? Math.max(1, Math.floor(availableHeight / lineHeight)) : 1;
       const measure = measureLine(size, 650);
       const title = item.title;
@@ -481,18 +528,44 @@ export function renderElement(item, interactive = false) {
       }
       const label = svg('text', {
         'dominant-baseline': 'central', 'text-anchor': 'middle',
-        'font-family': font, 'font-size': size, 'font-weight': 650, fill: stroke, opacity: opacity / 100,
+        'font-family': font, 'font-size': size, 'font-weight': 650, fill: ink, opacity: opacity / 100,
         'pointer-events': 'none',
       });
       lines.forEach((line, index) => label.append(svg('tspan', {
-        x: x + w / 2, y: y + h / 2 + (index - (lines.length - 1) / 2) * lineHeight,
+        x: titleX, y: titleY + (index - (lines.length - 1) / 2) * lineHeight,
       }, line)));
       group.append(label);
+      if (badge > 0) {
+        const icon = svg('svg', {
+          x: x + padding, y: titleY - badge / 2, width: badge, height: badge, viewBox: '0 0 24 24',
+          'pointer-events': 'none', opacity: opacity / 100, 'aria-hidden': 'true',
+        });
+        icon.append(
+          svg('rect', { x: 1, y: 1, width: 22, height: 22, rx: 6, fill: ink }),
+          svg('path', {
+            d: 'M6 12.5l4 4 8-9', fill: 'none', stroke: ink === '#ffffff' ? '#171717' : '#ffffff',
+            'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+          }),
+        );
+        group.append(icon);
+      }
+      if (revision && captionSize > 0) {
+        const measureCaption = measureLine(captionSize, 600);
+        const fittedSize = captionSize * Math.min(1, (w - padding * 2) / measureCaption(revision.label));
+        group.append(svg('text', {
+          x: x + w / 2, y: y + titleHeight + captionSize * .55, 'dominant-baseline': 'central',
+          'text-anchor': 'middle', 'font-family': font, 'font-size': fittedSize, 'font-weight': 600,
+          fill: ink, opacity: opacity / 100, 'pointer-events': 'none', 'data-note-revision': '',
+        }, revision.label));
+      }
       if (interactive && item.items) {
         group.setAttribute('tabindex', '0');
         group.setAttribute('role', 'button');
         group.setAttribute('aria-label', 'Open notes: ' + title);
-        group.setAttribute('aria-description', 'Double-click or press F2 to rename. Drag the right edge to resize.');
+        group.setAttribute('aria-description', [
+          item.done && 'Completed.', revision && revision.label + '.',
+          'Double-click or press F2 to rename. Drag the right edge to resize.',
+        ].filter(Boolean).join(' '));
         group.append(svg('title', {}, title));
         const centerY = y + h / 2;
         const halfGrip = Math.min(10, h * .25);
@@ -691,6 +764,11 @@ function validateBoard(raw, nested) {
     if (item.type === 'notes') {
       if (typeof item.title !== 'string' || !item.title.trim() || item.title.length > 80 || !Array.isArray(item.items)) {
         throw new Error('This board file contains an invalid note container.');
+      }
+      if ((item.done !== undefined && typeof item.done !== 'boolean')
+        || (item.revisedAt !== undefined && (!Number.isSafeInteger(item.revisedAt)
+          || item.revisedAt < 0 || item.revisedAt > 8.64e15))) {
+        throw new Error('This board file contains an invalid note status.');
       }
       nested.push(item);
     }
