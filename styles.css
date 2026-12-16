@@ -204,10 +204,8 @@ dialog::backdrop { background: #162e2756; }
   padding: 8px 13px; border-bottom: 1px solid var(--line); background: #f7faf7;
   font-size: 12px;
 }
-.revision-controls { display: flex; align-items: center; gap: 8px; }
-.revision-controls button { white-space: nowrap; }
-#revision-timer, .revision-metrics strong, .revision-history strong { font-variant-numeric: tabular-nums; }
-#revision-timer { font-weight: 750; }
+#revision-toggle { white-space: nowrap; }
+.revision-metrics strong, .revision-history strong { font-variant-numeric: tabular-nums; }
 .revision-metrics { display: flex; flex: 1 1 320px; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
 .revision-metrics > div { display: grid; gap: 2px; }
 .revision-metrics span, .revision-history time { color: var(--muted); }
@@ -217,6 +215,10 @@ dialog::backdrop { background: #162e2756; }
 .revision-history ol { max-height: min(150px, 22dvh); overflow: auto; margin: 5px 0 0; padding-left: 1.65em; }
 .revision-history li { padding: 4px 2px; border-bottom: 1px solid var(--line); }
 .revision-history li > * { display: inline-block; margin-right: 12px; }
+#revision-clear { margin-top: 7px; }
+.revision-clear-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.revision-danger { background: #a32739; border-color: #a32739; }
+.revision-danger:hover { background: #862031; }
 @media (max-width: 480px) {
   .notes-header { flex-wrap: wrap; gap: 6px; }
   .notes-header h2 { flex-basis: 100%; }

@@ -19,6 +19,7 @@ const searchQuery = $('search-query');
 const searchHighlights = $('search-highlights');
 const workspace = canvas.closest('.workspace');
 const notesDialog = $('notes-dialog');
+const revisionClearDialog = $('revision-clear-dialog');
 const noteTitleInput = $('note-title-editor');
 const notice = $('notice');
 
@@ -134,12 +135,12 @@ function readOnly() {
 function parentBoard(scene, session) {
   if (scene === session.original) return session.board;
   const { board: parent, id } = session;
-  const { title, items: contents, grid, done, revisedAt, revisionStartedAt, revisionHistory } = scene;
+  const { title, items: contents, grid, done, revisedAt, manualRevisedAt, revisionStartedAt, revisionHistory } = scene;
   const items = parent.items.map(item => {
     if (item.id !== id) return item;
     const minimum = noteMinimumSize(scene);
     return {
-      ...item, title, items: contents, grid, done, revisedAt, revisionStartedAt, revisionHistory,
+      ...item, title, items: contents, grid, done, revisedAt, manualRevisedAt, revisionStartedAt, revisionHistory,
       w: Math.max(item.w, minimum.w), h: Math.max(item.h, minimum.h),
     };
   });
@@ -221,18 +222,9 @@ const revisionDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', t
 const revisionPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
 let displayedRevisionHistory;
 
-function updateRevisionTimer() {
-  if (!noteSession || board.revisionStartedAt === undefined) return;
-  const output = $('revision-timer');
-  const elapsed = revisionDuration(revisionElapsed(board.revisionStartedAt));
-  if (output.textContent !== elapsed) output.textContent = elapsed;
-}
-
 function updateRevisionTracker() {
   const running = board.revisionStartedAt !== undefined;
   $('revision-toggle').textContent = running ? 'Finish Revision' : 'Start Revision';
-  $('revision-timer').hidden = !running;
-  updateRevisionTimer();
 
   const history = board.revisionHistory;
   if (history === displayedRevisionHistory) return;
@@ -246,6 +238,7 @@ function updateRevisionTracker() {
     ? revisionDuration(last.durationSeconds) + ' · ' + revisionDate.format(last.finishedAt)
     : '—';
   $('revision-history').hidden = !entries.length;
+  if (!entries.length) $('revision-history').open = false;
   const rows = entries.map((entry, index) => {
     const row = document.createElement('li');
     const date = document.createElement('time');
@@ -266,9 +259,12 @@ function updateRevisionTracker() {
 function openNotes(item) {
   if (!item) return;
   if (!searchPanel.hidden) closeSearch();
+  const lastTimedRevision = item.revisionHistory?.at(-1)?.finishedAt;
+  const manualRevisedAt = item.manualRevisedAt ?? (item.revisedAt !== lastTimedRevision ? item.revisedAt : undefined);
   const original = {
     format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false,
-    done: item.done, revisedAt: item.revisedAt, revisionStartedAt: item.revisionStartedAt, revisionHistory: item.revisionHistory,
+    done: item.done, revisedAt: item.revisedAt, manualRevisedAt,
+    revisionStartedAt: item.revisionStartedAt, revisionHistory: item.revisionHistory,
   };
   noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true, parent: noteSession };
   board = original;
@@ -325,8 +321,18 @@ $('notes-done').addEventListener('click', () => {
   commit({ ...board, done: !board.done });
 });
 $('notes-revised').addEventListener('click', () => {
-  commit({ ...board, revisedAt: Date.now() });
+  const now = Date.now();
+  commit({ ...board, revisedAt: now, manualRevisedAt: now });
   notify('Marked revised today.');
+});
+$('revision-clear').addEventListener('click', () => {
+  revisionClearDialog.showModal();
+});
+$('revision-clear-confirm').addEventListener('click', () => {
+  revisionClearDialog.close();
+  commit({ ...board, revisedAt: board.manualRevisedAt, revisionHistory: undefined });
+  $('revision-toggle').focus();
+  notify('Revision history cleared.');
 });
 $('revision-toggle').addEventListener('click', () => {
   const now = Date.now();
@@ -344,7 +350,6 @@ $('revision-toggle').addEventListener('click', () => {
   });
   notify(newBest ? '🎉 New Personal Best!' : 'Revision saved.');
 });
-setInterval(updateRevisionTimer, 250);
 function positionNoteTitleInput() {
   const item = byId(renamingNoteId);
   if (!item) return;
@@ -1588,7 +1593,7 @@ function isEditing(target) {
   return Boolean(target.closest?.('input, textarea, select, .text-editor, .canvas-search, [contenteditable="true"]'));
 }
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || help.open) return;
+  if (event.defaultPrevented || help.open || revisionClearDialog.open) return;
   clearTimeout(pendingNoteOpen);
   const key = event.key.toLowerCase();
   const modifier = event.metaKey || event.ctrlKey;

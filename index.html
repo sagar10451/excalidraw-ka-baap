@@ -147,10 +147,7 @@
       <button id="notes-close" class="icon-button" type="button" aria-label="Close notes"></button>
     </header>
     <section class="revision-tracker" aria-label="Revision tracker">
-      <div class="revision-controls">
-        <button id="revision-toggle" class="notes-action" type="button">Start Revision</button>
-        <output id="revision-timer" role="timer" aria-label="Revision elapsed time" hidden>00:00:00</output>
-      </div>
+      <button id="revision-toggle" class="notes-action" type="button">Start Revision</button>
       <div class="revision-metrics">
         <div><span>Personal Best</span><strong id="revision-best">—</strong></div>
         <div><span>Last Revision</span><strong id="revision-last">—</strong></div>
@@ -159,8 +156,19 @@
       <details id="revision-history" class="revision-history" hidden>
         <summary>History</summary>
         <ol id="revision-entries"></ol>
+        <button id="revision-clear" class="notes-action notes-status-action" type="button">Clear history</button>
       </details>
     </section>
+  </dialog>
+  <dialog id="revision-clear-dialog" aria-labelledby="revision-clear-heading" aria-describedby="revision-clear-description">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="revision-clear-heading">Clear revision history?</h2></div>
+      <p id="revision-clear-description">Clear all finished timed revisions for this module and reset its revision stats.</p>
+      <div class="revision-clear-actions">
+        <button class="notes-action notes-status-action" type="submit" autofocus>Cancel</button>
+        <button id="revision-clear-confirm" class="notes-action revision-danger" type="button">Clear history</button>
+      </div>
+    </form>
   </dialog>
   <input type="file" id="board-file" accept=".fieldnote,.json,application/json" hidden>
   <dialog id="help-dialog">

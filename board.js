@@ -792,6 +792,7 @@ function validateBoard(raw, nested) {
       }
       if ((item.done !== undefined && typeof item.done !== 'boolean')
         || (item.revisedAt !== undefined && !timestamp(item.revisedAt))
+        || (item.manualRevisedAt !== undefined && !timestamp(item.manualRevisedAt))
         || (item.revisionStartedAt !== undefined && !timestamp(item.revisionStartedAt))
         || (item.revisionHistory !== undefined && (!Array.isArray(item.revisionHistory)
           || item.revisionHistory.some(entry => !entry || !timestamp(entry.finishedAt)
