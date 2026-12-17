@@ -777,13 +777,16 @@ function smartMove(items, selectedIds, box, dx, dy) {
   function align(axis, offset, start, length) {
     let best = null;
     for (const movingAnchor of [start, start + length / 2, start + length]) {
-      for (const { box: targetBox } of peers) {
+      for (const { item: targetItem, box: targetBox } of peers) {
         const movingCrossStart = (axis === 'x' ? box.y + dy : box.x + dx);
         const movingCrossEnd = movingCrossStart + (axis === 'x' ? box.h : box.w);
         const targetCrossStart = axis === 'x' ? targetBox.y : targetBox.x;
         const targetCrossEnd = targetCrossStart + (axis === 'x' ? targetBox.h : targetBox.w);
         const crossGap = Math.max(0, movingCrossStart - targetCrossEnd, targetCrossStart - movingCrossEnd);
-        if (crossGap > nearDistance) continue;
+        // Also let lower text blocks align to any text above them. Restrict
+        // this longer-range matching to vertical (left/center/right) alignment.
+        const textAbove = axis === 'x' && targetItem.type === 'text' && targetCrossEnd <= movingCrossStart;
+        if (crossGap > nearDistance && !textAbove) continue;
         const targets = axis === 'x'
           ? [targetBox.x, targetBox.x + targetBox.w / 2, targetBox.x + targetBox.w]
           : [targetBox.y, targetBox.y + targetBox.h / 2, targetBox.y + targetBox.h];
@@ -927,8 +930,19 @@ function renderOverlay() {
     }));
   }
   if (canWrapText(selected)) {
+    const canvasRect = canvas.getBoundingClientRect();
+    const inspectorRect = $('inspector').getBoundingClientRect();
+    const inspectorCoversCanvas = !$('inspector').hidden
+      && inspectorRect.left > canvasRect.left && inspectorRect.left < canvasRect.right;
+    const visibleRight = inspectorCoversCanvas
+      ? inspectorRect.left - canvasRect.left
+      : canvas.clientWidth;
+    const visibleWorldRight = (visibleRight - view.x) / scale;
     const grip = svg('rect', {
-      x: box.x + box.w + padding - 4 / scale, y: box.y + box.h / 2 - 9 / scale,
+      // Keep the width grip reachable even when the text continues beneath
+      // the inspector or past the edge of the viewport.
+      x: Math.min(box.x + box.w + padding - 4 / scale, visibleWorldRight - 12 / scale),
+      y: box.y + box.h / 2 - 9 / scale,
       width: 8 / scale, height: 18 / scale, rx: 3 / scale, fill: '#e3efe5',
       stroke: '#44865b', 'stroke-width': 1.5 / scale,
       'data-handle': 'text-width', 'aria-label': 'Drag to wrap text', style: 'cursor:ew-resize',
