@@ -90,7 +90,8 @@ svg { display: block; }
 .canvas[data-tool="hand"] #surface { cursor: grab; }
 .canvas[data-tool="hand"][data-drag="true"] #surface { cursor: grabbing; }
 .canvas[data-tool="text"] #surface { cursor: text; }
-.canvas[data-tool="rectangle"] #surface, .canvas[data-tool="diamond"] #surface, .canvas[data-tool="ellipse"] #surface,
+.canvas[data-tool="rectangle"] #surface, .canvas[data-tool="revision-cover"] #surface,
+.canvas[data-tool="diamond"] #surface, .canvas[data-tool="ellipse"] #surface,
 .canvas[data-tool="arrow"] #surface, .canvas[data-tool="line"] #surface, .canvas[data-tool="freehand"] #surface,
 .canvas[data-tool="eraser"] #surface, .canvas[data-tool="notes"] #surface { cursor: crosshair; }
 .canvas[data-tool="select"] #elements [data-id], .canvas[data-tool="select"] [data-selection-move] { cursor: move; }

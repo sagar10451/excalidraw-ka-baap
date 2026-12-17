@@ -27,6 +27,7 @@ const paths = {
   select: '<path d="m5 3 13 10-6 .8-2.7 5.5L5 3Z"/>',
   hand: '<path d="M8 12V5a1.4 1.4 0 0 1 2.8 0v5-7a1.4 1.4 0 0 1 2.8 0v7-5a1.4 1.4 0 0 1 2.8 0v6-3a1.4 1.4 0 0 1 2.8 0v7a6 6 0 0 1-11.3 2.8l-3-4.2a1.5 1.5 0 0 1 2.3-1.9L8 12Z"/>',
   rectangle: '<rect x="4" y="5" width="16" height="14" rx="2"/>',
+  'revision-cover': '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M4 9h16M7 13h10m-10 3h7"/>',
   notes: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M7 9h10m-10 4h8m-8 3h5"/>',
   diamond: '<path d="m12 3 9 9-9 9-9-9 9-9Z"/>',
   ellipse: '<ellipse cx="12" cy="12" rx="8" ry="8"/>',
@@ -63,7 +64,7 @@ function icon(name, size = 19) {
 
 const toolGroups = [
   [['select', 'Select', 'V'], ['hand', 'Hand', 'H']],
-  [['rectangle', 'Rectangle', 'R'], ['diamond', 'Diamond', 'D'], ['ellipse', 'Ellipse', 'O'], ['arrow', 'Arrow', 'A'], ['line', 'Line', 'L'], ['freehand', 'Draw', 'P'], ['text', 'Text', 'T'], ['image', 'Image', 'I']],
+  [['rectangle', 'Rectangle', 'R'], ['revision-cover', 'Revision cover', 'C'], ['diamond', 'Diamond', 'D'], ['ellipse', 'Ellipse', 'O'], ['arrow', 'Arrow', 'A'], ['line', 'Line', 'L'], ['freehand', 'Draw', 'P'], ['text', 'Text', 'T'], ['image', 'Image', 'I']],
   [['notes', 'Note container', 'N']],
   [['eraser', 'Eraser', 'E']],
 ];
@@ -1109,7 +1110,12 @@ surface.addEventListener('pointerdown', event => {
     const existing = item && ['text', 'table-cell'].includes(item.type) ? item : null;
     openText(at, existing, existing && byId(existing.labelFor));
   } else {
-    const draft = make(tool, { x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined }, style);
+    const revisionCoverStyle = tool === 'revision-cover'
+      ? { fill: '#c9636d', stroke: '#b94d59', width: 1.5, opacity: 100 }
+      : {};
+    const draft = make(tool, {
+      x: at.x, y: at.y, points: pointTypes.has(tool) ? [[0, 0]] : undefined, ...revisionCoverStyle,
+    }, style);
     capture(event, { type: 'draw', at, draft });
   }
   render();

@@ -1,7 +1,7 @@
 export const svgNS = 'http://www.w3.org/2000/svg';
 export const font = 'Avenir Next, Avenir, Segoe UI, system-ui, sans-serif';
 export const defaultStyle = { stroke: '#223b30', fill: 'none', width: 2, pattern: 'solid', opacity: 100 };
-export const types = ['rectangle', 'diamond', 'ellipse', 'arrow', 'line', 'freehand', 'text', 'image', 'table-cell', 'notes'];
+export const types = ['rectangle', 'revision-cover', 'diamond', 'ellipse', 'arrow', 'line', 'freehand', 'text', 'image', 'table-cell', 'notes'];
 export const pointTypes = new Set(['arrow', 'line', 'freehand']);
 export const labelTypes = new Set(['rectangle', 'diamond', 'ellipse', 'arrow']);
 export const pasteWrapCharacters = 50;
@@ -557,6 +557,31 @@ export function renderElement(item, interactive = false) {
     case 'rectangle':
       shape = svg('rect', { x, y, width: w, height: h, rx: item.radius ?? 7, ...attrs });
       break;
+    case 'revision-cover': {
+      const labelText = 'SKIP WHILE REVISING';
+      const labelMeasure = measureText(labelText, 12, 700).w;
+      const labelSize = Math.max(6, Math.min(12, (w - 12) / labelMeasure * 12));
+      const labelWidth = Math.min(w, measureText(labelText, labelSize, 700).w + 14);
+      const labelHeight = Math.max(16, labelSize + 8);
+      const labelX = x + w - labelWidth;
+      shape = svg('rect', {
+        x, y, width: w, height: h, rx: 4, ...attrs,
+        fill: fill === 'none' ? '#c9636d' : fill, 'fill-opacity': .32,
+      });
+      group.append(
+        svg('rect', {
+          x: labelX, y, width: labelWidth, height: labelHeight, rx: 4,
+          fill: '#9f3441', opacity: Math.max(.78, opacity / 100), 'pointer-events': 'none',
+        }),
+        svg('text', {
+          x: labelX + labelWidth / 2, y: y + labelHeight / 2, 'dominant-baseline': 'central',
+          'text-anchor': 'middle', 'font-family': font, 'font-size': labelSize, 'font-weight': 750,
+          fill: '#ffffff', 'pointer-events': 'none',
+        }, labelText),
+        svg('title', {}, labelText),
+      );
+      break;
+    }
     case 'notes': {
       const revision = item.revisedAt === undefined ? null : revisionAppearance(item.revisedAt);
       const count = item.revisionHistory?.length ?? 0;
@@ -746,7 +771,7 @@ export function renderElement(item, interactive = false) {
       break;
     }
   }
-  if (interactive && ['rectangle', 'ellipse', 'diamond'].includes(item.type)) shape.setAttribute('pointer-events', 'all');
+  if (interactive && ['rectangle', 'revision-cover', 'ellipse', 'diamond'].includes(item.type)) shape.setAttribute('pointer-events', 'all');
   group.prepend(shape);
   return group;
 }
