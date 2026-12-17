@@ -846,11 +846,6 @@ function targetItem(target) {
   return byId(target?.closest('[data-id]')?.dataset.id);
 }
 
-function positionInspector(x) {
-  const panelWidth = parseFloat(getComputedStyle(canvas).getPropertyValue('--sidebar'));
-  $('inspector').classList.toggle('inspector-left', canvas.clientWidth - x < panelWidth + 12);
-}
-
 surface.addEventListener('contextmenu', event => {
   const item = targetItem(event.target);
   if (gesture || tool !== 'select' || item?.type !== 'notes') return;
@@ -859,7 +854,6 @@ surface.addEventListener('contextmenu', event => {
   lastCanvasClick = null;
   selection = new Set(related(item));
   inspectedId = item.id;
-  positionInspector(screenPoint(event).x);
   render();
 });
 
@@ -948,13 +942,6 @@ surface.addEventListener('pointerdown', event => {
         if (!selection.has(item.id) && !event.shiftKey) selection.clear();
         ids.forEach(id => selection.add(id));
         inspectedId = item.type === 'notes' ? null : item.id;
-        if (inspectedId) {
-          const selected = board.items.filter(other => selection.has(other.id));
-          const right = canWrapText(selected)
-            ? selected.reduce((edge, other) => Math.max(edge, view.x + (other.x + other.w) * view.scale), screen.x)
-            : screen.x;
-          positionInspector(right);
-        }
         const openNoteId = item.type === 'notes' && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
           ? item.id : null;
         capture(event, { type: 'move', at, previous, click, openNoteId });
@@ -1149,7 +1136,6 @@ function endGesture(cancelled) {
       }
     }
     inspectedId = selectedText()[0]?.id ?? null;
-    positionInspector(view.x + (x + w) * view.scale);
   } else if (action.previous && action.previous !== board) {
     commit(board, action.previous);
     return;

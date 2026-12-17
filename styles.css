@@ -126,7 +126,6 @@ svg { display: block; }
   display: flex; flex-direction: column; overflow: auto; background: white;
   border-left: 1px solid var(--line); padding: 22px 18px 15px;
 }
-.inspector.inspector-left { left: var(--rail); right: auto; border-left: 0; border-right: 1px solid var(--line); }
 .inspector-heading { display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 0 1px 16px; margin-bottom: 20px; }
 .inspector h1 { font-size: 15px; margin: 0; font-weight: 750; }
 #properties-icon { color: #688173; }
@@ -259,5 +258,4 @@ dialog dd { margin: 0; }
     border: 1px solid var(--line); border-radius: 10px;
     box-shadow: 0 4px 16px #223b3026;
   }
-  .inspector.inspector-left { left: 8px; border-left: 1px solid var(--line); }
 }
