@@ -2,7 +2,7 @@ import {
   defaultStyle, svg, make, renderElement, pointTypes, bounds, textElement,
   measureText, readBoard, exportSVG, starterBoard, imageSource, font, labelTypes,
   labelCenter, positionLabel, listStyleOf, sizeTextItem, compactListOrder, listPasteRows,
-  readClipboardTable, tableElements, updateTableCell,
+  readClipboardTable, tableElements, updateTableCell, resizeTable,
   minimumTextWidth, reflowTextItems,
   canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems, calendarDay, noteMinimumSize,
   revisionDuration, bestRevisionTime, revisionElapsed,
@@ -720,6 +720,70 @@ function applyView() {
 function canWrapText(items) {
   return items.length > 0 && items.every(item => item.type === 'text' && !item.labelFor && !item.tableId);
 }
+function selectedTableCells(items) {
+  const tableIds = new Set(items.filter(item => item.type === 'table-cell').map(item => item.tableId));
+  if (tableIds.size !== 1) return [];
+  const [tableId] = tableIds;
+  const cells = board.items.filter(item => item.type === 'table-cell' && item.tableId === tableId);
+  return cells.length && cells.every(cell => selection.has(cell.id)) ? cells : [];
+}
+function smartMove(items, selectedIds, box, dx, dy) {
+  const peers = items.filter(item => !selectedIds.has(item.id)).map(item => ({ item, box: bounds([item]) })).filter(entry => entry.box);
+  const tolerance = 7 / view.scale;
+  const guides = [];
+  function align(axis, offset, start, length, viewportStart, viewportLength) {
+    let best = null;
+    const targets = peers.flatMap(({ box: target }) => [
+      axis === 'x' ? target.x : target.y,
+      axis === 'x' ? target.x + target.w / 2 : target.y + target.h / 2,
+      axis === 'x' ? target.x + target.w : target.y + target.h,
+    ]);
+    targets.push(viewportStart + viewportLength / 2);
+    for (const movingAnchor of [start, start + length / 2, start + length]) {
+      for (const target of targets) {
+        const delta = target - (movingAnchor + offset);
+        if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta))) best = { delta, target };
+      }
+    }
+    if (best) guides.push({ type: 'align', axis, position: best.target });
+    return offset + (best?.delta ?? 0);
+  }
+  dx = align('x', dx, box.x, box.w, -view.x / view.scale, canvas.clientWidth / view.scale);
+  dy = align('y', dy, box.y, box.h, -view.y / view.scale, canvas.clientHeight / view.scale);
+  let moved = { ...box, x: box.x + dx, y: box.y + dy };
+  function equalGap(axis) {
+    const start = axis === 'x' ? moved.x : moved.y;
+    const length = axis === 'x' ? moved.w : moved.h;
+    const overlaps = entry => axis === 'x'
+      ? entry.box.y < moved.y + moved.h && entry.box.y + entry.box.h > moved.y
+      : entry.box.x < moved.x + moved.w && entry.box.x + entry.box.w > moved.x;
+    const before = peers.filter(overlaps).filter(entry =>
+      (axis === 'x' ? entry.box.x + entry.box.w : entry.box.y + entry.box.h) <= start)
+      .sort((a, b) => (axis === 'x' ? b.box.x + b.box.w - a.box.x - a.box.w : b.box.y + b.box.h - a.box.y - a.box.h))[0];
+    const after = peers.filter(overlaps).filter(entry => (axis === 'x' ? entry.box.x : entry.box.y) >= start + length)
+      .sort((a, b) => (axis === 'x' ? a.box.x - b.box.x : a.box.y - b.box.y))[0];
+    if (!before || !after) return 0;
+    const beforeEdge = axis === 'x' ? before.box.x + before.box.w : before.box.y + before.box.h;
+    const afterEdge = axis === 'x' ? after.box.x : after.box.y;
+    const delta = (beforeEdge + afterEdge - length) / 2 - start;
+    if (Math.abs(delta) > tolerance) return 0;
+    guides.push({ type: 'spacing', axis, before: before.box, after: after.box });
+    return delta;
+  }
+  const xGap = equalGap('x');
+  const yGap = equalGap('y');
+  if (xGap) dx += xGap;
+  if (yGap) dy += yGap;
+  if (xGap || yGap) {
+    moved = { ...box, x: box.x + dx, y: box.y + dy };
+    for (let index = guides.length - 1; index >= 0; index--) {
+      if (guides[index].type === 'align' && ((guides[index].axis === 'x' && xGap) || (guides[index].axis === 'y' && yGap))) {
+        guides.splice(index, 1);
+      }
+    }
+  }
+  return { dx, dy, guides, box: moved };
+}
 function renderOverlay() {
   renderSearchHighlights();
   selectionHit.replaceChildren();
@@ -750,6 +814,24 @@ function renderOverlay() {
     fill: area ? '#4a8f6130' : 'none', stroke: '#44865b', 'stroke-width': 1.25 / scale,
     'stroke-dasharray': area ? 'none' : [4 / scale, 2.5 / scale].join(' '),
   }));
+  for (const guide of gesture?.type === 'move' ? gesture.guides ?? [] : []) {
+    if (guide.type === 'align') {
+      const line = guide.axis === 'x'
+        ? { x1: guide.position, x2: guide.position, y1: -view.y / scale, y2: (canvas.clientHeight - view.y) / scale }
+        : { x1: -view.x / scale, x2: (canvas.clientWidth - view.x) / scale, y1: guide.position, y2: guide.position };
+      overlay.append(svg('line', { ...line, stroke: '#e34d9a', 'stroke-width': 1.5 / scale, 'vector-effect': 'non-scaling-stroke', 'data-smart-guide': '' }));
+    } else if (guide.axis === 'y') {
+      const x = gesture.guideBox.x + gesture.guideBox.w + 7 / scale;
+      for (const [top, bottom] of [[guide.before.y + guide.before.h, gesture.guideBox.y], [gesture.guideBox.y + gesture.guideBox.h, guide.after.y]]) {
+        overlay.append(svg('line', { x1: x, x2: x, y1: top, y2: bottom, stroke: '#e34d9a', 'stroke-width': 1.5 / scale, 'stroke-dasharray': 3 / scale + ' ' + 2 / scale, 'vector-effect': 'non-scaling-stroke', 'data-smart-guide': '' }));
+      }
+    } else {
+      const y = gesture.guideBox.y + gesture.guideBox.h + 7 / scale;
+      for (const [left, right] of [[guide.before.x + guide.before.w, gesture.guideBox.x], [gesture.guideBox.x + gesture.guideBox.w, guide.after.x]]) {
+        overlay.append(svg('line', { x1: left, x2: right, y1: y, y2: y, stroke: '#e34d9a', 'stroke-width': 1.5 / scale, 'stroke-dasharray': 3 / scale + ' ' + 2 / scale, 'vector-effect': 'non-scaling-stroke', 'data-smart-guide': '' }));
+      }
+    }
+  }
   if (area || gesture?.type === 'move' || textEditor) return;
   const selectedObjects = selected.filter(item => !item.labelFor);
   const onlyPoint = selectedObjects.length === 1 && ['line', 'arrow'].includes(selectedObjects[0].type)
@@ -785,6 +867,20 @@ function renderOverlay() {
     grip.append(svg('title', {}, 'Drag to wrap text'));
     overlay.append(grip);
   }
+  const tableCells = selectedTableCells(selected);
+  if (tableCells.length) {
+    const tableBox = bounds(tableCells);
+    const grip = svg('rect', {
+      x: tableBox.x + tableBox.w + padding - 4 / scale,
+      y: tableBox.y + tableBox.h / 2 - 9 / scale,
+      width: 8 / scale, height: 18 / scale, rx: 3 / scale, fill: '#e3efe5',
+      stroke: '#44865b', 'stroke-width': 1.5 / scale,
+      'data-handle': 'table-width', 'data-table-id': tableCells[0].tableId,
+      'aria-label': 'Drag to wrap table text', style: 'cursor:ew-resize',
+    });
+    grip.append(svg('title', {}, 'Drag to wrap table text'));
+    overlay.append(grip);
+  }
 }
 function render() {
   const drawings = board.items.flatMap(item => {
@@ -814,25 +910,24 @@ function fit(allowUpscale = false) {
 }
 function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
   if (gesture || textEditor) return;
+  const previousView = view;
   scale = Math.max(.08, Math.min(8, scale));
   const change = scale / view.scale;
   view = { scale, x: x - (x - view.x) * change, y: y - (y - view.y) * change };
-  if (readOnly()) view = clampReadOnlyView(view);
+  if (readOnly()) view = clampReadOnlyView(view, previousView);
   applyView();
   renderOverlay();
 }
-function clampReadOnlyView(nextView) {
+function clampReadOnlyView(nextView, previousView = view) {
   const box = bounds(board.items);
   if (!box) return nextView;
-  const clampAxis = (position, start, length, viewport) => {
-    const scaledLength = length * nextView.scale;
-    if (scaledLength <= viewport) return position;
-    return Math.max(viewport - (start + length) * nextView.scale, Math.min(-start * nextView.scale, position));
-  };
+  const scaledHeight = box.h * nextView.scale;
+  const y = scaledHeight <= canvas.clientHeight ? previousView.y
+    : Math.max(canvas.clientHeight - (box.y + box.h) * nextView.scale, Math.min(-box.y * nextView.scale, nextView.y));
   return {
     ...nextView,
-    x: clampAxis(nextView.x, box.x, box.w, canvas.clientWidth),
-    y: clampAxis(nextView.y, box.y, box.h, canvas.clientHeight),
+    x: previousView.x,
+    y,
   };
 }
 function screenPoint(event) {
@@ -943,6 +1038,15 @@ surface.addEventListener('pointerdown', event => {
       selection = new Set([item.id]);
       inspectedId = null;
       capture(event, { type: 'note-width', at, previous, item });
+    } else if (handle === 'table-width') {
+      const tableId = event.target.dataset.tableId;
+      const cells = board.items.filter(other => other.type === 'table-cell' && other.tableId === tableId);
+      const box = bounds(cells);
+      const columns = Math.max(...cells.map(cell => cell.column + cell.colSpan));
+      capture(event, {
+        type: 'table-width', at, previous, tableId, right: box.x + box.w,
+        minimumRight: box.x + cells[0].size * 2.4 * columns,
+      });
     } else if (handle === 'text-width') {
       const items = board.items.filter(other => selection.has(other.id));
       const box = bounds(items);
@@ -1042,7 +1146,7 @@ surface.addEventListener('pointermove', event => {
         gesture.moved = true;
       }
       view = { ...gesture.view, x: gesture.view.x + screen.x - gesture.screen.x, y: gesture.view.y + screen.y - gesture.screen.y };
-      if (readOnly()) view = clampReadOnlyView(view);
+      if (readOnly()) view = clampReadOnlyView(view, gesture.view);
       applyView();
       return;
     case 'draw': {
@@ -1061,10 +1165,19 @@ surface.addEventListener('pointermove', event => {
       return;
     }
     case 'move': {
-      const dx = at.x - gesture.at.x;
-      const dy = at.y - gesture.at.y;
+      let dx = at.x - gesture.at.x;
+      let dy = at.y - gesture.at.y;
       if (!gesture.moved && Math.hypot(dx, dy) * view.scale < 3) return;
       gesture.moved = true;
+      const movingItems = gesture.previous.items.filter(item => selection.has(item.id));
+      const movingBounds = bounds(movingItems);
+      if (movingBounds) {
+        const snapped = smartMove(gesture.previous.items, selection, movingBounds, dx, dy);
+        dx = snapped.dx;
+        dy = snapped.dy;
+        gesture.guides = snapped.guides;
+        gesture.guideBox = snapped.box;
+      }
       const items = gesture.previous.items.map(item => selection.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item);
       board = { ...gesture.previous, items };
       break;
@@ -1099,6 +1212,17 @@ surface.addEventListener('pointermove', event => {
       }
       const resized = new Map(reflowTextItems(gesture.items, right).map(item => [item.id, item]));
       board = { ...gesture.previous, items: gesture.previous.items.map(item => resized.get(item.id) ?? item) };
+      break;
+    }
+    case 'table-width': {
+      const delta = at.x - gesture.at.x;
+      if (!gesture.moved && Math.abs(delta) * view.scale < 2) return;
+      gesture.moved = true;
+      const right = Math.max(gesture.minimumRight, gesture.right + delta);
+      board = {
+        ...gesture.previous,
+        items: resizeTable(gesture.previous.items, gesture.tableId, right),
+      };
       break;
     }
     case 'point': {
@@ -1196,9 +1320,14 @@ canvas.addEventListener('wheel', event => {
     const point = screenPoint(event);
     zoom(view.scale * Math.exp(-event.deltaY * mode * .009), point.x, point.y);
   } else {
-    view.x -= (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * mode;
-    view.y -= (event.shiftKey ? 0 : event.deltaY) * mode;
-    if (readOnly()) view = clampReadOnlyView(view);
+    if (readOnly()) {
+      const previousView = view;
+      view.y -= event.deltaY * mode;
+      view = clampReadOnlyView(view, previousView);
+    } else {
+      view.x -= (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * mode;
+      view.y -= (event.shiftKey ? 0 : event.deltaY) * mode;
+    }
     applyView();
   }
 }, { passive: false });

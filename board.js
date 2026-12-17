@@ -431,6 +431,13 @@ function layoutCells(cells, x, y) {
     const ideal = measureText(cell.text, cell.size, cell.weight).w + padCell(cell).x * 2;
     extendSpan(columns, cell.column, cell.colSpan, Math.min(ideal, cell.size * 18 * cell.colSpan));
   }
+  const tableWidth = cells.find(cell => Number.isFinite(cell.tableWidth))?.tableWidth;
+  if (tableWidth) {
+    const minimumColumn = size * 2.4;
+    const naturalWidth = columns.reduce((sum, width) => sum + width, 0);
+    const requestedWidth = Math.max(tableWidth, minimumColumn * columns.length);
+    columns.forEach((width, index) => { columns[index] = Math.max(minimumColumn, width * requestedWidth / naturalWidth); });
+  }
   for (const cell of cells) {
     const padding = padCell(cell);
     const width = spanSize(columns, cell.column, cell.colSpan) - padding.x * 2;
@@ -472,6 +479,18 @@ export function updateTableCell(items, cell, text) {
   const { x, y } = bounds(cells);
   const updated = layoutCells(cells.map(item => item.id === cell.id ? { ...item, text } : item), x, y);
   const byId = new Map(updated.map(item => [item.id, item]));
+  return items.map(item => byId.get(item.id) ?? item);
+}
+
+export function resizeTable(items, tableId, right) {
+  const cells = items.filter(item => item.type === 'table-cell' && item.tableId === tableId);
+  if (!cells.length) return items;
+  const box = bounds(cells);
+  const columns = Math.max(...cells.map(cell => cell.column + cell.colSpan));
+  const minimumWidth = cells[0].size * 2.4 * columns;
+  const tableWidth = Math.max(minimumWidth, right - box.x);
+  const resized = layoutCells(cells.map(cell => ({ ...cell, tableWidth })), box.x, box.y);
+  const byId = new Map(resized.map(cell => [cell.id, cell]));
   return items.map(item => byId.get(item.id) ?? item);
 }
 
@@ -853,6 +872,7 @@ function validateBoard(raw, nested) {
       throw new Error('This board file contains an invalid element.');
     }
     if ((item.tableId !== undefined && (typeof item.tableId !== 'string' || !item.tableId || !['text', 'table-cell'].includes(item.type)))
+      || (item.tableWidth !== undefined && (item.type !== 'table-cell' || !number(item.tableWidth) || item.tableWidth <= 0))
       || (item.type === 'table-cell' && (!item.tableId || typeof item.text !== 'string' || !number(item.size) || item.size < 1
         || !number(item.weight) || ![item.row, item.column, item.rowSpan, item.colSpan].every(value =>
           Number.isSafeInteger(value) && value >= 0 && value <= 10000) || !item.rowSpan || !item.colSpan))) {
