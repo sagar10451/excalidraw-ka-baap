@@ -397,11 +397,16 @@ noteTitleInput.addEventListener('keydown', event => {
 $('notes-lock').addEventListener('click', () => {
   if (gesture) endGesture(true);
   if (textEditor) textEditor.input.blur();
+  const lockedView = { ...view };
   noteSession.locked = !noteSession.locked;
   selection.clear();
   inspectedId = null;
   tool = readOnly() ? 'hand' : 'select';
   render();
+  view = lockedView;
+  canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
+  applyView();
+  renderOverlay();
 });
 notesDialog.addEventListener('cancel', event => {
   event.preventDefault();
@@ -812,8 +817,23 @@ function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
   scale = Math.max(.08, Math.min(8, scale));
   const change = scale / view.scale;
   view = { scale, x: x - (x - view.x) * change, y: y - (y - view.y) * change };
+  if (readOnly()) view = clampReadOnlyView(view);
   applyView();
   renderOverlay();
+}
+function clampReadOnlyView(nextView) {
+  const box = bounds(board.items);
+  if (!box) return nextView;
+  const clampAxis = (position, start, length, viewport) => {
+    const scaledLength = length * nextView.scale;
+    if (scaledLength <= viewport) return position;
+    return Math.max(viewport - (start + length) * nextView.scale, Math.min(-start * nextView.scale, position));
+  };
+  return {
+    ...nextView,
+    x: clampAxis(nextView.x, box.x, box.w, canvas.clientWidth),
+    y: clampAxis(nextView.y, box.y, box.h, canvas.clientHeight),
+  };
 }
 function screenPoint(event) {
   const rect = surface.getBoundingClientRect();
@@ -1022,6 +1042,7 @@ surface.addEventListener('pointermove', event => {
         gesture.moved = true;
       }
       view = { ...gesture.view, x: gesture.view.x + screen.x - gesture.screen.x, y: gesture.view.y + screen.y - gesture.screen.y };
+      if (readOnly()) view = clampReadOnlyView(view);
       applyView();
       return;
     case 'draw': {
@@ -1177,6 +1198,7 @@ canvas.addEventListener('wheel', event => {
   } else {
     view.x -= (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * mode;
     view.y -= (event.shiftKey ? 0 : event.deltaY) * mode;
+    if (readOnly()) view = clampReadOnlyView(view);
     applyView();
   }
 }, { passive: false });

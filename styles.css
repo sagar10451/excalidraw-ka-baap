@@ -241,8 +241,9 @@ dialog::backdrop { background: #162e2756; }
   .notes-header h2 { flex-basis: 100%; }
   #notes-status { margin-right: auto; }
 }
-.notes-locked .workspace { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
-.notes-locked .tool-rail, .notes-locked .board-controls > .control-group:first-child { display: none; }
+.notes-locked .tool-rail { visibility: hidden; pointer-events: none; }
+.notes-locked .board-controls > .control-group:first-child { display: none; }
+.notes-locked .canvas { overscroll-behavior: contain; }
 .notes-locked .canvas-search { top: 12px; left: 12px; width: min(360px, calc(100% - 24px)); }
 .notes-locked #empty span { display: none; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: center; }
