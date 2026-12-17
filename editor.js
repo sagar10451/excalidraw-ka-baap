@@ -921,9 +921,13 @@ function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
 function clampReadOnlyView(nextView, previousView = view) {
   const box = bounds(board.items);
   if (!box) return nextView;
-  const scaledHeight = box.h * nextView.scale;
+  const breathingRoom = 24;
+  const scaledHeight = box.h * nextView.scale + breathingRoom * 2;
   const y = scaledHeight <= canvas.clientHeight ? previousView.y
-    : Math.max(canvas.clientHeight - (box.y + box.h) * nextView.scale, Math.min(-box.y * nextView.scale, nextView.y));
+    : Math.max(
+      canvas.clientHeight - (box.y + box.h) * nextView.scale - breathingRoom,
+      Math.min(-box.y * nextView.scale + breathingRoom, nextView.y),
+    );
   return {
     ...nextView,
     x: previousView.x,
