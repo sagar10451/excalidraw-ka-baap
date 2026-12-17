@@ -170,6 +170,23 @@ kbd { font: inherit; font-weight: 650; padding: 1px 4px; border: 1px solid #d9e2
 }
 .text-editor-toolbar button:hover { background: var(--selected); }
 .text-editor-toolbar button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: white; }
+.text-editor-toolbar .text-color-trigger { border-bottom: 3px solid var(--text-color, var(--accent)); font-size: 14px; }
+.text-color-menu {
+  position: absolute; z-index: 3; top: 27px; right: 4px; display: grid;
+  grid-template-columns: repeat(5, 26px); gap: 6px; align-items: center;
+  padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: white;
+  box-shadow: 0 4px 14px #223b3026;
+}
+.text-color-swatch {
+  width: 24px; height: 24px; border: 1px solid #1d302944; border-radius: 6px;
+  background: var(--swatch-color); padding: 0;
+}
+.text-color-swatch:hover { outline: 2px solid #536f5d; outline-offset: 1px; }
+.text-color-reset {
+  grid-column: span 3; min-height: 26px; border: 1px solid var(--line) !important;
+  border-radius: 5px !important; font-size: 11px !important; font-weight: 600 !important;
+}
+.text-color-menu input[type="color"] { width: 28px; height: 27px; border: 1px solid var(--line); border-radius: 5px; padding: 2px; }
 .text-editor textarea {
   display: block; width: 100%; outline: 0; border: 0; padding: 0 3px; background: transparent;
   line-height: 1.25; resize: none; overscroll-behavior: contain;

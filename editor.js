@@ -1181,21 +1181,130 @@ canvas.addEventListener('wheel', event => {
   }
 }, { passive: false });
 
+function normalizeTextColors(ranges) {
+  const ordered = ranges.filter(range => range.end > range.start).sort((a, b) => a.start - b.start);
+  return ordered.reduce((result, range) => {
+    const previous = result.at(-1);
+    if (previous?.color === range.color && previous.end === range.start) previous.end = range.end;
+    else result.push({ ...range });
+    return result;
+  }, []);
+}
+
+function remapTextColors(ranges, previousText, nextText) {
+  if (previousText === nextText) return ranges;
+  let prefix = 0;
+  while (prefix < previousText.length && prefix < nextText.length && previousText[prefix] === nextText[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < previousText.length - prefix && suffix < nextText.length - prefix
+    && previousText[previousText.length - suffix - 1] === nextText[nextText.length - suffix - 1]) suffix++;
+  const previousSuffixStart = previousText.length - suffix;
+  const mapped = [];
+  for (const range of ranges) {
+    const prefixEnd = Math.min(range.end, prefix);
+    if (range.start < prefixEnd) mapped.push({ start: range.start, end: prefixEnd, color: range.color });
+    const suffixStart = Math.max(range.start, previousSuffixStart);
+    if (range.end > suffixStart) {
+      mapped.push({
+        start: nextText.length - (previousText.length - suffixStart),
+        end: nextText.length - (previousText.length - range.end),
+        color: range.color,
+      });
+    }
+  }
+  return normalizeTextColors(mapped);
+}
+
+function setTextColor(ranges, start, end, color, defaultColor) {
+  const updated = [];
+  for (const range of ranges) {
+    if (range.end <= start || range.start >= end) updated.push(range);
+    else {
+      if (range.start < start) updated.push({ ...range, end: start });
+      if (range.end > end) updated.push({ ...range, start: end });
+    }
+  }
+  if (color && color !== defaultColor) updated.push({ start, end, color });
+  return normalizeTextColors(updated);
+}
+
 function openText(at, existing, container) {
   const editor = document.createElement('div');
   editor.className = 'text-editor';
   const toolbar = document.createElement('div');
   toolbar.className = 'text-editor-toolbar';
   toolbar.setAttribute('role', 'group');
-  toolbar.setAttribute('aria-label', 'Paste mode');
+  toolbar.setAttribute('aria-label', 'Text editing tools');
   const input = document.createElement('textarea');
   input.setAttribute('aria-label', 'Canvas text');
   input.spellcheck = false;
   input.value = existing?.text ?? '';
   let pasteMode = null;
   let wrapCharacters = existing?.wrapCharacters;
+  const defaultTextColor = existing?.stroke ?? style.stroke;
+  let textColors = existing?.textColors?.map(range => ({ ...range })) ?? [];
+  let previousText = input.value;
   const canAutoWrap = !existing?.wrapWidth && existing?.type !== 'table-cell';
   const modeButtons = new Map();
+  const colorButton = document.createElement('button');
+  colorButton.type = 'button';
+  colorButton.textContent = 'A';
+  colorButton.title = 'Color selected text';
+  colorButton.setAttribute('aria-label', 'Color selected text');
+  colorButton.setAttribute('aria-expanded', 'false');
+  colorButton.classList.add('text-color-trigger');
+  colorButton.addEventListener('mousedown', event => event.preventDefault());
+  const colorMenu = document.createElement('div');
+  colorMenu.className = 'text-color-menu';
+  colorMenu.setAttribute('role', 'group');
+  colorMenu.setAttribute('aria-label', 'Text color choices');
+  colorMenu.hidden = true;
+  colorButton.addEventListener('click', () => {
+    colorMenu.hidden = !colorMenu.hidden;
+    colorButton.setAttribute('aria-expanded', String(!colorMenu.hidden));
+    input.focus();
+  });
+  const applySelectedColor = color => {
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    if (start === end) {
+      notify('Select a word or phrase first.');
+      input.focus();
+      return;
+    }
+    textColors = setTextColor(textColors, start, end, color, defaultTextColor);
+    colorButton.style.setProperty('--text-color', color ?? defaultTextColor);
+    colorMenu.hidden = true;
+    colorButton.setAttribute('aria-expanded', 'false');
+    finish(false);
+    canvas.focus();
+  };
+  for (const color of ['#1748ff', '#7a22d6', '#00885f', '#e21c4b', '#e56b12', '#008db8', '#c026a8', '#111827']) {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.className = 'text-color-swatch';
+    swatch.style.setProperty('--swatch-color', color);
+    swatch.title = color;
+    swatch.setAttribute('aria-label', 'Set selected text color to ' + color);
+    swatch.addEventListener('mousedown', event => event.preventDefault());
+    swatch.addEventListener('click', () => applySelectedColor(color));
+    colorMenu.append(swatch);
+  }
+  const resetColor = document.createElement('button');
+  resetColor.type = 'button';
+  resetColor.className = 'text-color-reset';
+  resetColor.textContent = 'Default';
+  resetColor.title = 'Use the text object color';
+  resetColor.addEventListener('mousedown', event => event.preventDefault());
+  resetColor.addEventListener('click', () => applySelectedColor(null));
+  const customColor = document.createElement('input');
+  customColor.type = 'color';
+  customColor.value = defaultTextColor;
+  customColor.title = 'Choose a custom text color';
+  customColor.setAttribute('aria-label', 'Choose a custom text color');
+  customColor.addEventListener('change', () => applySelectedColor(customColor.value));
+  colorMenu.append(resetColor, customColor);
+  toolbar.append(colorButton);
   for (const [mode, label] of [
     ['BP', 'Paste lines as bullet points'],
     ['LS', 'Paste lines as separate text blocks'],
@@ -1216,7 +1325,8 @@ function openText(at, existing, container) {
     modeButtons.set(mode, button);
     toolbar.append(button);
   }
-  editor.append(toolbar, input);
+  if (existing?.type === 'table-cell') colorButton.hidden = true;
+  editor.append(toolbar, colorMenu, input);
   const location = existing ?? at;
   const size = existing?.size ?? 24;
   const weight = existing?.weight ?? 500;
@@ -1225,7 +1335,7 @@ function openText(at, existing, container) {
   input.style.fontFamily = font;
   input.style.fontSize = size * view.scale + 'px';
   input.style.fontWeight = weight;
-  input.style.color = existing?.stroke ?? style.stroke;
+  input.style.color = defaultTextColor;
   input.style.fontStyle = existing?.italic ? 'italic' : 'normal';
   input.style.textDecoration = textDecoration(existing ?? {});
   if (center) input.style.textAlign = 'center';
@@ -1262,10 +1372,11 @@ function openText(at, existing, container) {
         next = items.find(item => item.id === existing.id);
         selection = new Set(related(next, items));
       }
-    } else if (input.value.trim() && (input.value !== existing?.text || wrapCharacters !== existing?.wrapCharacters)) {
+    } else if (input.value.trim() && (input.value !== existing?.text || wrapCharacters !== existing?.wrapCharacters
+      || JSON.stringify(textColors) !== JSON.stringify(existing?.textColors ?? []))) {
       next = existing
-        ? sizeTextItem({ ...existing, text: input.value, wrapCharacters })
-        : textElement(input.value, at.x, at.y, { wrapCharacters }, style);
+        ? sizeTextItem({ ...existing, text: input.value, textColors: textColors.length ? textColors : undefined, wrapCharacters })
+        : textElement(input.value, at.x, at.y, { wrapCharacters, textColors: textColors.length ? textColors : undefined }, style);
       if (container) next = positionLabel({ ...next, labelFor: container.id, labelBackdrop: container.type === 'arrow' }, container);
       items = existing
         ? board.items.map(item => item.id === next.id ? next : item)
@@ -1307,7 +1418,11 @@ function openText(at, existing, container) {
     if (items !== board.items) commitItems(items);
     else render();
   }
-  input.addEventListener('input', sizeInput);
+  input.addEventListener('input', () => {
+    textColors = remapTextColors(textColors, previousText, input.value);
+    previousText = input.value;
+    sizeInput();
+  });
   input.addEventListener('paste', event => {
     const table = readClipboardTable(event.clipboardData);
     if (table) {
@@ -1341,6 +1456,8 @@ function openText(at, existing, container) {
     const bullets = rows.map(row => '    '.repeat(row.depth) + (row.marked ? '• ' : '') + row.text).join('\n');
     if (canAutoWrap) wrapCharacters = pasteWrapCharacters;
     input.setRangeText(prefix + bullets + suffix, start, end, 'end');
+    textColors = remapTextColors(textColors, previousText, input.value);
+    previousText = input.value;
     sizeInput();
   });
   editor.addEventListener('focusout', event => {

@@ -246,18 +246,43 @@ function textLinePrefix(line) {
 }
 
 function textRows(item, text) {
-  if (!item.wrapWidth && !item.wrapCharacters) return text.split('\n').map(line => ({ line, inset: 0 }));
+  const paragraphs = text.split('\n');
+  let paragraphStart = 0;
+  if (!item.wrapWidth && !item.wrapCharacters) return paragraphs.map(line => {
+    const offsets = Array.from({ length: line.length }, (_, index) => paragraphStart + index);
+    const row = { line, inset: 0, offsets };
+    paragraphStart += line.length + 1;
+    return row;
+  });
   const measure = measureLine(item.size, item.weight, item.italic);
   const count = value => Array.from(graphemes.segment(value)).length;
   const measureWrap = item.wrapWidth ? measure : count;
-  return text.replace(/\t/g, '    ').split('\n').flatMap(line => {
+  return paragraphs.flatMap(line => {
+    const lineStart = paragraphStart;
+    paragraphStart += line.length + 1;
     const prefix = textLinePrefix(line);
     const inset = measure(prefix);
-    const content = line.slice(prefix.length);
+    const originalContent = line.slice(prefix.length);
+    const content = originalContent.replace(/\t/g, '    ');
+    const contentOffsets = [];
+    for (let index = 0; index < originalContent.length; index++) {
+      for (let copy = 0; copy < (originalContent[index] === '\t' ? 4 : 1); copy++) {
+        contentOffsets.push(lineStart + prefix.length + index);
+      }
+    }
     const limit = item.wrapWidth ? item.wrapWidth - inset : item.wrapCharacters;
-    if (measureWrap(content) <= limit) return [{ line, inset: 0 }];
-    return wrapLine(content, limit, measureWrap)
-      .map((part, index) => index ? { line: part, inset } : { line: prefix + part, inset: 0 });
+    if (measureWrap(content) <= limit) {
+      return [{ line, inset: 0, offsets: Array.from({ length: line.length }, (_, index) => lineStart + index) }];
+    }
+    let searchFrom = 0;
+    return wrapLine(content, limit, measureWrap).map((part, index) => {
+      const partStart = content.indexOf(part, searchFrom);
+      searchFrom = Math.max(searchFrom, partStart + part.length);
+      const offsets = contentOffsets.slice(partStart, partStart + part.length);
+      if (index) return { line: part, inset, offsets };
+      const prefixOffsets = Array.from({ length: prefix.length }, (_, offset) => lineStart + offset);
+      return { line: prefix + part, inset: 0, offsets: [...prefixOffsets, ...offsets] };
+    });
   });
 }
 
@@ -645,8 +670,27 @@ export function renderElement(item, interactive = false) {
         shape.setAttribute('stroke-width', '4');
         shape.setAttribute('paint-order', 'stroke');
       }
-      textRows(item, formattedText(item)).forEach(({ line, inset }, index) => {
-        shape.append(svg('tspan', { x: textX + inset * (1 - factor), y: y + item.size + index * item.size * 1.25 }, line));
+      const listPrefixLength = item.listId ? listMarker(item.listStyle ?? 'bullets', item.listOrdinal ?? item.listOrder).length : 0;
+      textRows(item, formattedText(item)).forEach(({ line, inset, offsets }, index) => {
+        const row = svg('tspan', { x: textX + inset * (1 - factor), y: y + item.size + index * item.size * 1.25 });
+        if (!item.textColors?.length) row.textContent = line;
+        else {
+          let chunkStart = 0;
+          let currentColor;
+          for (let character = 0; character <= line.length; character++) {
+            const sourceIndex = (offsets[character] ?? -1) - listPrefixLength;
+            const color = character < line.length
+              ? item.textColors.find(range => sourceIndex >= range.start && sourceIndex < range.end)?.color
+              : undefined;
+            if (character && color !== currentColor) {
+              row.append(svg('tspan', currentColor ? { fill: currentColor } : {}, line.slice(chunkStart, character)));
+              chunkStart = character;
+            }
+            currentColor = color;
+          }
+          if (!row.childNodes.length) row.textContent = line;
+        }
+        shape.append(row);
       });
       break;
     }
@@ -767,6 +811,12 @@ function validateBoard(raw, nested) {
       || (item.align !== undefined && (item.type !== 'text' || !['left', 'center', 'right'].includes(item.align)))
       || [item.italic, item.underline, item.strikethrough].some(value =>
         value !== undefined && (item.type !== 'text' || typeof value !== 'boolean'))
+      || (item.textColors !== undefined && (item.type !== 'text' || !Array.isArray(item.textColors)
+        || item.textColors.length > item.text.length || item.textColors.some((range, index) =>
+          !range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end)
+          || range.start < 0 || range.end <= range.start || range.end > item.text.length
+          || (index > 0 && item.textColors[index - 1].end > range.start)
+          || typeof range.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(range.color))))
       || (item.wrapWidth !== undefined && (item.type !== 'text' || item.labelFor || item.tableId
         || !number(item.wrapWidth) || item.wrapWidth <= 0))
       || (item.wrapCharacters !== undefined && (item.type !== 'text' || !Number.isSafeInteger(item.wrapCharacters)
