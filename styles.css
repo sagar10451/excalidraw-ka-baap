@@ -243,6 +243,7 @@ dialog::backdrop { background: #162e2756; }
 }
 .notes-locked .tool-rail { visibility: hidden; pointer-events: none; }
 .notes-locked .board-controls > .control-group:first-child { display: none; }
+.notes-locked .board-controls > .zoom-group { display: none; }
 .notes-locked .canvas { overscroll-behavior: contain; }
 .notes-locked .canvas-search { top: 12px; left: 12px; width: min(360px, calc(100% - 24px)); }
 .notes-locked #empty span { display: none; }
