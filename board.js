@@ -886,6 +886,10 @@ function validateBoard(raw, nested) {
         || (item.revisedAt !== undefined && !timestamp(item.revisedAt))
         || (item.manualRevisedAt !== undefined && !timestamp(item.manualRevisedAt))
         || (item.revisionStartedAt !== undefined && !timestamp(item.revisionStartedAt))
+        || (item.view !== undefined && (!item.view || typeof item.view !== 'object' || Array.isArray(item.view)
+          || !Number.isFinite(item.view.scale) || item.view.scale < .08 || item.view.scale > 8
+          || !Number.isFinite(item.view.centerX) || Math.abs(item.view.centerX) > 1e8
+          || !Number.isFinite(item.view.centerY) || Math.abs(item.view.centerY) > 1e8))
         || (item.revisionHistory !== undefined && (!Array.isArray(item.revisionHistory)
           || item.revisionHistory.some(entry => !entry || !timestamp(entry.finishedAt)
             || !Number.isSafeInteger(entry.durationSeconds) || entry.durationSeconds < 1)))) {

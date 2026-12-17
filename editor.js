@@ -135,12 +135,13 @@ function readOnly() {
 function parentBoard(scene, session) {
   if (scene === session.original) return session.board;
   const { board: parent, id } = session;
-  const { title, items: contents, grid, done, revisedAt, manualRevisedAt, revisionStartedAt, revisionHistory } = scene;
+  const { title, items: contents, grid, done, revisedAt, manualRevisedAt, revisionStartedAt, revisionHistory, view: noteView } = scene;
   const items = parent.items.map(item => {
     if (item.id !== id) return item;
     const minimum = noteMinimumSize(scene);
     return {
       ...item, title, items: contents, grid, done, revisedAt, manualRevisedAt, revisionStartedAt, revisionHistory,
+      view: noteView,
       w: Math.max(item.w, minimum.w), h: Math.max(item.h, minimum.h),
     };
   });
@@ -149,10 +150,29 @@ function parentBoard(scene, session) {
 
 function mainBoard() {
   let scene = board;
+  let sceneView = noteSession ? storedView(view) : undefined;
   for (let session = noteSession; session; session = session.parent) {
-    scene = parentBoard(scene, session);
+    scene = parentBoard(sceneView ? { ...scene, view: sceneView } : scene, session);
+    sceneView = session.parent ? storedView(session.view) : undefined;
   }
   return scene;
+}
+
+function storedView(current = view) {
+  return {
+    scale: current.scale,
+    centerX: (canvas.clientWidth / 2 - current.x) / current.scale,
+    centerY: (canvas.clientHeight / 2 - current.y) / current.scale,
+  };
+}
+
+function restoreStoredView(saved) {
+  if (!saved) return null;
+  return {
+    scale: saved.scale,
+    x: canvas.clientWidth / 2 - saved.centerX * saved.scale,
+    y: canvas.clientHeight / 2 - saved.centerY * saved.scale,
+  };
 }
 
 function notify(message) {
@@ -264,7 +284,7 @@ function openNotes(item) {
   const original = {
     format: 'fieldnote', version: 1, title: item.title, items: item.items, grid: item.grid !== false,
     done: item.done, revisedAt: item.revisedAt, manualRevisedAt,
-    revisionStartedAt: item.revisionStartedAt, revisionHistory: item.revisionHistory,
+    revisionStartedAt: item.revisionStartedAt, revisionHistory: item.revisionHistory, view: item.view,
   };
   noteSession = { id: item.id, original, board, view, style, undo, redo, locked: true, parent: noteSession };
   board = original;
@@ -282,7 +302,9 @@ function openNotes(item) {
     notesDialog.showModal();
   }
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
-  fit();
+  view = restoreStoredView(item.view) ?? view;
+  if (item.view) render();
+  else fit();
   $('notes-close').focus();
 }
 
@@ -292,7 +314,7 @@ function closeNotes() {
   if (textEditor) textEditor.input.blur();
   if (!searchPanel.hidden) closeSearch();
   const parent = noteSession;
-  const next = parentBoard(board, parent);
+  const next = parentBoard({ ...board, view: storedView(view) }, parent);
   ({ board, view, style, undo, redo } = parent);
   noteSession = parent.parent;
   selection.clear();
@@ -407,6 +429,7 @@ $('notes-lock').addEventListener('click', () => {
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
   applyView();
   renderOverlay();
+  persist();
 });
 notesDialog.addEventListener('cancel', event => {
   event.preventDefault();
@@ -907,6 +930,7 @@ function fit(allowUpscale = false) {
     };
   }
   render();
+  if (readOnly()) persist();
 }
 function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
   if (gesture || textEditor) return;
@@ -917,6 +941,7 @@ function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
   if (readOnly()) view = clampReadOnlyView(view, previousView);
   applyView();
   renderOverlay();
+  if (readOnly()) persist();
 }
 function clampReadOnlyView(nextView, previousView = view) {
   const box = bounds(board.items);
@@ -1298,6 +1323,7 @@ function endGesture(cancelled) {
     }
     return;
   }
+  if (action.type === 'pan' && readOnly()) persist();
   if (action.clearOnClick && !action.moved) selection.clear();
   render();
 }
@@ -1333,6 +1359,7 @@ canvas.addEventListener('wheel', event => {
       view.y -= (event.shiftKey ? 0 : event.deltaY) * mode;
     }
     applyView();
+    if (readOnly()) persist();
   }
 }, { passive: false });
 
