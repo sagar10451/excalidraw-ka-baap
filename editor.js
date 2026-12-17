@@ -752,28 +752,63 @@ function selectedTableCells(items) {
   return cells.length && cells.every(cell => selection.has(cell.id)) ? cells : [];
 }
 function smartMove(items, selectedIds, box, dx, dy) {
-  const peers = items.filter(item => !selectedIds.has(item.id)).map(item => ({ item, box: bounds([item]) })).filter(entry => entry.box);
-  const tolerance = 7 / view.scale;
+  // Treat a table as one object for snapping; its individual cells are not
+  // useful alignment targets and otherwise produce a dense set of guides.
+  const peers = [];
+  const seenTables = new Set();
+  const selectedTables = new Set(items.filter(item => item.type === 'table-cell' && selectedIds.has(item.id)).map(item => item.tableId));
+  for (const item of items) {
+    if (selectedIds.has(item.id)) continue;
+    if (item.type === 'table-cell') {
+      if (selectedTables.has(item.tableId) || seenTables.has(item.tableId)) continue;
+      seenTables.add(item.tableId);
+      const tableItems = items.filter(cell => cell.type === 'table-cell' && cell.tableId === item.tableId);
+      const tableBox = bounds(tableItems);
+      if (tableBox) peers.push({ item, box: tableBox });
+      continue;
+    }
+    const peerBox = bounds([item]);
+    if (peerBox) peers.push({ item, box: peerBox });
+  }
+  // Keep the snap zone small and predictable at every zoom level.
+  const tolerance = 6 / view.scale;
+  const nearDistance = 28 / view.scale;
   const guides = [];
-  function align(axis, offset, start, length, viewportStart, viewportLength) {
+  function align(axis, offset, start, length) {
     let best = null;
-    const targets = peers.flatMap(({ box: target }) => [
-      axis === 'x' ? target.x : target.y,
-      axis === 'x' ? target.x + target.w / 2 : target.y + target.h / 2,
-      axis === 'x' ? target.x + target.w : target.y + target.h,
-    ]);
-    targets.push(viewportStart + viewportLength / 2);
     for (const movingAnchor of [start, start + length / 2, start + length]) {
-      for (const target of targets) {
-        const delta = target - (movingAnchor + offset);
-        if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta))) best = { delta, target };
+      for (const { box: targetBox } of peers) {
+        const movingCrossStart = (axis === 'x' ? box.y + dy : box.x + dx);
+        const movingCrossEnd = movingCrossStart + (axis === 'x' ? box.h : box.w);
+        const targetCrossStart = axis === 'x' ? targetBox.y : targetBox.x;
+        const targetCrossEnd = targetCrossStart + (axis === 'x' ? targetBox.h : targetBox.w);
+        const crossGap = Math.max(0, movingCrossStart - targetCrossEnd, targetCrossStart - movingCrossEnd);
+        if (crossGap > nearDistance) continue;
+        const targets = axis === 'x'
+          ? [targetBox.x, targetBox.x + targetBox.w / 2, targetBox.x + targetBox.w]
+          : [targetBox.y, targetBox.y + targetBox.h / 2, targetBox.y + targetBox.h];
+        for (const target of targets) {
+          const delta = target - (movingAnchor + offset);
+          if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta))) {
+            best = { delta, target, targetBox };
+          }
+        }
       }
     }
-    if (best) guides.push({ type: 'align', axis, position: best.target });
+    if (best) {
+      const movingStart = axis === 'x' ? box.y : box.x;
+      const movingEnd = movingStart + (axis === 'x' ? box.h : box.w);
+      const peerStart = axis === 'x' ? best.targetBox.y : best.targetBox.x;
+      const peerEnd = peerStart + (axis === 'x' ? best.targetBox.h : best.targetBox.w);
+      guides.push({
+        type: 'align', axis, position: best.target,
+        targetBox: best.targetBox,
+      });
+    }
     return offset + (best?.delta ?? 0);
   }
-  dx = align('x', dx, box.x, box.w, -view.x / view.scale, canvas.clientWidth / view.scale);
-  dy = align('y', dy, box.y, box.h, -view.y / view.scale, canvas.clientHeight / view.scale);
+  dx = align('x', dx, box.x, box.w);
+  dy = align('y', dy, box.y, box.h);
   let moved = { ...box, x: box.x + dx, y: box.y + dy };
   function equalGap(axis) {
     const start = axis === 'x' ? moved.x : moved.y;
@@ -786,25 +821,35 @@ function smartMove(items, selectedIds, box, dx, dy) {
       .sort((a, b) => (axis === 'x' ? b.box.x + b.box.w - a.box.x - a.box.w : b.box.y + b.box.h - a.box.y - a.box.h))[0];
     const after = peers.filter(overlaps).filter(entry => (axis === 'x' ? entry.box.x : entry.box.y) >= start + length)
       .sort((a, b) => (axis === 'x' ? a.box.x - b.box.x : a.box.y - b.box.y))[0];
-    if (!before || !after) return 0;
+    if (!before || !after) return null;
     const beforeEdge = axis === 'x' ? before.box.x + before.box.w : before.box.y + before.box.h;
     const afterEdge = axis === 'x' ? after.box.x : after.box.y;
     const delta = (beforeEdge + afterEdge - length) / 2 - start;
-    if (Math.abs(delta) > tolerance) return 0;
+    if (Math.abs(delta) > tolerance) return null;
     guides.push({ type: 'spacing', axis, before: before.box, after: after.box });
     return delta;
   }
   const xGap = equalGap('x');
   const yGap = equalGap('y');
-  if (xGap) dx += xGap;
-  if (yGap) dy += yGap;
-  if (xGap || yGap) {
+  if (xGap !== null) dx += xGap;
+  if (yGap !== null) dy += yGap;
+  if (xGap !== null || yGap !== null) {
     moved = { ...box, x: box.x + dx, y: box.y + dy };
     for (let index = guides.length - 1; index >= 0; index--) {
-      if (guides[index].type === 'align' && ((guides[index].axis === 'x' && xGap) || (guides[index].axis === 'y' && yGap))) {
+      if (guides[index].type === 'align' && ((guides[index].axis === 'x' && xGap !== null) || (guides[index].axis === 'y' && yGap !== null))) {
         guides.splice(index, 1);
       }
     }
+  }
+  for (const guide of guides) {
+    if (guide.type !== 'align') continue;
+    const movingStart = guide.axis === 'x' ? moved.y : moved.x;
+    const movingEnd = movingStart + (guide.axis === 'x' ? moved.h : moved.w);
+    const peerStart = guide.axis === 'x' ? guide.targetBox.y : guide.targetBox.x;
+    const peerEnd = peerStart + (guide.axis === 'x' ? guide.targetBox.h : guide.targetBox.w);
+    guide.start = Math.min(movingStart, peerStart);
+    guide.end = Math.max(movingEnd, peerEnd);
+    delete guide.targetBox;
   }
   return { dx, dy, guides, box: moved };
 }
@@ -841,8 +886,8 @@ function renderOverlay() {
   for (const guide of gesture?.type === 'move' ? gesture.guides ?? [] : []) {
     if (guide.type === 'align') {
       const line = guide.axis === 'x'
-        ? { x1: guide.position, x2: guide.position, y1: -view.y / scale, y2: (canvas.clientHeight - view.y) / scale }
-        : { x1: -view.x / scale, x2: (canvas.clientWidth - view.x) / scale, y1: guide.position, y2: guide.position };
+        ? { x1: guide.position, x2: guide.position, y1: guide.start, y2: guide.end }
+        : { x1: guide.start, x2: guide.end, y1: guide.position, y2: guide.position };
       overlay.append(svg('line', { ...line, stroke: '#e34d9a', 'stroke-width': 1.5 / scale, 'vector-effect': 'non-scaling-stroke', 'data-smart-guide': '' }));
     } else if (guide.axis === 'y') {
       const x = gesture.guideBox.x + gesture.guideBox.w + 7 / scale;
