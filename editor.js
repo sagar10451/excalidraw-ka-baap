@@ -1215,6 +1215,45 @@ function remapTextColors(ranges, previousText, nextText) {
   return normalizeTextColors(mapped);
 }
 
+function normalizeTextMarkRanges(ranges) {
+  const ordered = ranges.filter(range => range.end > range.start).sort((a, b) => a.start - b.start);
+  return ordered.reduce((result, range) => {
+    const previous = result.at(-1);
+    if (previous?.value === range.value && previous.end === range.start) previous.end = range.end;
+    else result.push({ ...range });
+    return result;
+  }, []);
+}
+
+function remapTextMarks(marks, previousText, nextText) {
+  return Object.fromEntries(Object.entries(marks).map(([mark, ranges]) => [
+    mark,
+    remapTextColors(ranges.map(range => ({ ...range, color: String(range.value) })), previousText, nextText)
+      .map(({ start, end, color }) => ({ start, end, value: color === 'true' })),
+  ]).filter(([, ranges]) => ranges.length));
+}
+
+function setTextMark(ranges, start, end, value, baseValue) {
+  const updated = [];
+  for (const range of ranges) {
+    if (range.end <= start || range.start >= end) updated.push(range);
+    else {
+      if (range.start < start) updated.push({ ...range, end: start });
+      if (range.end > end) updated.push({ ...range, start: end });
+    }
+  }
+  if (value !== baseValue) updated.push({ start, end, value });
+  return normalizeTextMarkRanges(updated);
+}
+
+function selectedMarkValue(ranges, start, end, baseValue) {
+  if (start === end) return baseValue;
+  for (let index = start; index < end; index++) {
+    if ((ranges.find(range => index >= range.start && index < range.end)?.value ?? baseValue) !== true) return false;
+  }
+  return true;
+}
+
 function setTextColor(ranges, start, end, color, defaultColor) {
   const updated = [];
   for (const range of ranges) {
@@ -1243,6 +1282,9 @@ function openText(at, existing, container) {
   let wrapCharacters = existing?.wrapCharacters;
   const defaultTextColor = existing?.stroke ?? style.stroke;
   let textColors = existing?.textColors?.map(range => ({ ...range })) ?? [];
+  let textMarks = Object.fromEntries(Object.entries(existing?.textMarks ?? {}).map(([mark, ranges]) => [
+    mark, ranges.map(range => ({ ...range })),
+  ]));
   let previousText = input.value;
   const canAutoWrap = !existing?.wrapWidth && existing?.type !== 'table-cell';
   const modeButtons = new Map();
@@ -1276,8 +1318,8 @@ function openText(at, existing, container) {
     colorButton.style.setProperty('--text-color', color ?? defaultTextColor);
     colorMenu.hidden = true;
     colorButton.setAttribute('aria-expanded', 'false');
-    finish(false);
-    canvas.focus();
+    input.focus();
+    input.setSelectionRange(start, end);
   };
   for (const color of ['#1748ff', '#7a22d6', '#00885f', '#e21c4b', '#e56b12', '#008db8', '#c026a8', '#111827']) {
     const swatch = document.createElement('button');
@@ -1305,6 +1347,57 @@ function openText(at, existing, container) {
   customColor.addEventListener('change', () => applySelectedColor(customColor.value));
   colorMenu.append(resetColor, customColor);
   toolbar.append(colorButton);
+  const markButtons = new Map();
+  function updateMarkButtons() {
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    for (const [mark, button] of markButtons) {
+      const baseValue = mark === 'bold' ? weight >= 600 : existing?.[mark] === true;
+      if (start === end) {
+        button.setAttribute('aria-pressed', String(baseValue));
+        continue;
+      }
+      let enabledCount = 0;
+      for (let index = start; index < end; index++) {
+        if (textMarks[mark]?.find(range => index >= range.start && index < range.end)?.value ?? baseValue) enabledCount++;
+      }
+      button.setAttribute('aria-pressed', enabledCount === end - start ? 'true' : enabledCount ? 'mixed' : 'false');
+    }
+  }
+  for (const [mark, label, symbol] of [
+    ['bold', 'Bold', 'B'], ['italic', 'Italic', 'I'], ['underline', 'Underline', 'U'],
+    ['strikethrough', 'Strikethrough', 'S'],
+  ]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = symbol;
+    button.title = label + ' selected text';
+    button.setAttribute('aria-label', label + ' selected text');
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', () => {
+      const start = input.selectionStart;
+      const end = input.selectionEnd;
+      if (start === end) {
+        notify('Select a word or phrase first.');
+        input.focus();
+        return;
+      }
+      const baseValue = mark === 'bold' ? weight >= 600 : existing?.[mark] === true;
+      const enabled = !selectedMarkValue(textMarks[mark] ?? [], start, end, baseValue);
+      const updated = setTextMark(textMarks[mark] ?? [], start, end, enabled, baseValue);
+      if (updated.length) textMarks[mark] = updated;
+      else delete textMarks[mark];
+      updateMarkButtons();
+      input.focus();
+      input.setSelectionRange(start, end);
+    });
+    markButtons.set(mark, button);
+    toolbar.append(button);
+  }
+  input.addEventListener('select', updateMarkButtons);
+  input.addEventListener('keyup', updateMarkButtons);
+  input.addEventListener('mouseup', updateMarkButtons);
   for (const [mode, label] of [
     ['BP', 'Paste lines as bullet points'],
     ['LS', 'Paste lines as separate text blocks'],
@@ -1325,7 +1418,10 @@ function openText(at, existing, container) {
     modeButtons.set(mode, button);
     toolbar.append(button);
   }
-  if (existing?.type === 'table-cell') colorButton.hidden = true;
+  if (existing?.type === 'table-cell') {
+    colorButton.hidden = true;
+    for (const button of markButtons.values()) button.hidden = true;
+  }
   editor.append(toolbar, colorMenu, input);
   const location = existing ?? at;
   const size = existing?.size ?? 24;
@@ -1373,10 +1469,13 @@ function openText(at, existing, container) {
         selection = new Set(related(next, items));
       }
     } else if (input.value.trim() && (input.value !== existing?.text || wrapCharacters !== existing?.wrapCharacters
-      || JSON.stringify(textColors) !== JSON.stringify(existing?.textColors ?? []))) {
+      || JSON.stringify(textColors) !== JSON.stringify(existing?.textColors ?? [])
+      || JSON.stringify(textMarks) !== JSON.stringify(existing?.textMarks ?? {}))) {
       next = existing
-        ? sizeTextItem({ ...existing, text: input.value, textColors: textColors.length ? textColors : undefined, wrapCharacters })
-        : textElement(input.value, at.x, at.y, { wrapCharacters, textColors: textColors.length ? textColors : undefined }, style);
+        ? sizeTextItem({ ...existing, text: input.value, textColors: textColors.length ? textColors : undefined,
+          textMarks: Object.keys(textMarks).length ? textMarks : undefined, wrapCharacters })
+        : textElement(input.value, at.x, at.y, { wrapCharacters, textColors: textColors.length ? textColors : undefined,
+          textMarks: Object.keys(textMarks).length ? textMarks : undefined }, style);
       if (container) next = positionLabel({ ...next, labelFor: container.id, labelBackdrop: container.type === 'arrow' }, container);
       items = existing
         ? board.items.map(item => item.id === next.id ? next : item)
@@ -1420,6 +1519,7 @@ function openText(at, existing, container) {
   }
   input.addEventListener('input', () => {
     textColors = remapTextColors(textColors, previousText, input.value);
+    textMarks = remapTextMarks(textMarks, previousText, input.value);
     previousText = input.value;
     sizeInput();
   });
@@ -1457,6 +1557,7 @@ function openText(at, existing, container) {
     if (canAutoWrap) wrapCharacters = pasteWrapCharacters;
     input.setRangeText(prefix + bullets + suffix, start, end, 'end');
     textColors = remapTextColors(textColors, previousText, input.value);
+    textMarks = remapTextMarks(textMarks, previousText, input.value);
     previousText = input.value;
     sizeInput();
   });

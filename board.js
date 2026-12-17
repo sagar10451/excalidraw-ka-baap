@@ -671,25 +671,40 @@ export function renderElement(item, interactive = false) {
         shape.setAttribute('paint-order', 'stroke');
       }
       const listPrefixLength = item.listId ? listMarker(item.listStyle ?? 'bullets', item.listOrdinal ?? item.listOrder).length : 0;
+      const textMarks = item.textMarks ?? {};
       textRows(item, formattedText(item)).forEach(({ line, inset, offsets }, index) => {
         const row = svg('tspan', { x: textX + inset * (1 - factor), y: y + item.size + index * item.size * 1.25 });
-        if (!item.textColors?.length) row.textContent = line;
-        else {
-          let chunkStart = 0;
-          let currentColor;
-          for (let character = 0; character <= line.length; character++) {
-            const sourceIndex = (offsets[character] ?? -1) - listPrefixLength;
-            const color = character < line.length
-              ? item.textColors.find(range => sourceIndex >= range.start && sourceIndex < range.end)?.color
-              : undefined;
-            if (character && color !== currentColor) {
-              row.append(svg('tspan', currentColor ? { fill: currentColor } : {}, line.slice(chunkStart, character)));
-              chunkStart = character;
-            }
-            currentColor = color;
+        const styleAt = character => {
+          if (character >= line.length) return {};
+          const sourceIndex = (offsets[character] ?? -1) - listPrefixLength;
+          if (sourceIndex < 0) return {};
+          const attrs = {};
+          const color = item.textColors?.find(range => sourceIndex >= range.start && sourceIndex < range.end)?.color;
+          if (color) attrs.fill = color;
+          const marks = {};
+          for (const mark of ['bold', 'italic', 'underline', 'strikethrough']) {
+            marks[mark] = textMarks[mark]?.find(range => sourceIndex >= range.start && sourceIndex < range.end)?.value;
           }
-          if (!row.childNodes.length) row.textContent = line;
+          if (marks.bold !== undefined) attrs['font-weight'] = marks.bold ? 700 : 500;
+          if (marks.italic !== undefined) attrs['font-style'] = marks.italic ? 'italic' : 'normal';
+          if (marks.underline !== undefined || marks.strikethrough !== undefined) {
+            const underline = marks.underline ?? item.underline;
+            const strike = marks.strikethrough ?? item.strikethrough;
+            attrs['text-decoration'] = [underline && 'underline', strike && 'line-through'].filter(Boolean).join(' ') || 'none';
+          }
+          return attrs;
+        };
+        let chunkStart = 0;
+        let previousStyle = styleAt(0);
+        for (let character = 1; character <= line.length; character++) {
+          const nextStyle = styleAt(character);
+          if (JSON.stringify(nextStyle) !== JSON.stringify(previousStyle)) {
+            row.append(svg('tspan', previousStyle, line.slice(chunkStart, character)));
+            chunkStart = character;
+            previousStyle = nextStyle;
+          }
         }
+        if (chunkStart < line.length) row.append(svg('tspan', previousStyle, line.slice(chunkStart)));
         shape.append(row);
       });
       break;
@@ -817,6 +832,13 @@ function validateBoard(raw, nested) {
           || range.start < 0 || range.end <= range.start || range.end > item.text.length
           || (index > 0 && item.textColors[index - 1].end > range.start)
           || typeof range.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(range.color))))
+      || (item.textMarks !== undefined && (item.type !== 'text' || !item.textMarks || typeof item.textMarks !== 'object'
+        || Array.isArray(item.textMarks) || Object.entries(item.textMarks).some(([mark, ranges]) =>
+          !['bold', 'italic', 'underline', 'strikethrough'].includes(mark) || !Array.isArray(ranges)
+          || ranges.length > item.text.length || ranges.some((range, index) =>
+            !range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end)
+            || range.start < 0 || range.end <= range.start || range.end > item.text.length
+            || typeof range.value !== 'boolean' || (index > 0 && ranges[index - 1].end > range.start)))))
       || (item.wrapWidth !== undefined && (item.type !== 'text' || item.labelFor || item.tableId
         || !number(item.wrapWidth) || item.wrapWidth <= 0))
       || (item.wrapCharacters !== undefined && (item.type !== 'text' || !Number.isSafeInteger(item.wrapCharacters)
