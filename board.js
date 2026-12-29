@@ -26,8 +26,8 @@ export function make(type, properties = {}, style = defaultStyle) {
 }
 
 const textMetrics = document.createElement('canvas').getContext('2d');
-function measureLine(size, weight, italic = false) {
-  textMetrics.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + font;
+function measureLine(size, weight, italic = false, family = font) {
+  textMetrics.font = (italic ? 'italic ' : '') + weight + ' ' + size + 'px ' + family;
   return line => textMetrics.measureText(line).width;
 }
 
@@ -245,7 +245,35 @@ function textLinePrefix(line) {
   return /^[ \t]*(?:(?:[-+*•▪◦‣∙●○–—]|\d+[.)]|[A-Z]+[.)])[ \t]+)?/.exec(line)[0];
 }
 
+function codeRows(item, text) {
+  const measure = measureLine(item.size, item.weight, false, 'ui-monospace, SFMono-Regular, Consolas, monospace');
+  const limit = item.wrapWidth ? Math.max(1, Math.floor((item.wrapWidth - 24) / Math.max(1, measure('M')))) : Infinity;
+  const rows = [];
+  let offset = 0;
+  for (const original of text.split('\n')) {
+    let line = '';
+    let offsets = [];
+    let count = 0;
+    for (const { segment, index } of graphemes.segment(original)) {
+      const value = segment === '\t' ? '    ' : segment;
+      if (count && count + value.length > limit) {
+        rows.push({ line, inset: 0, offsets });
+        line = '';
+        offsets = [];
+        count = 0;
+      }
+      line += value;
+      offsets.push(...Array.from({ length: value.length }, (_, i) => offset + index + (segment === '\t' ? 0 : i)));
+      count += value.length;
+    }
+    rows.push({ line, inset: 0, offsets });
+    offset += original.length + 1;
+  }
+  return rows;
+}
+
 function textRows(item, text) {
+  if (item.textKind === 'code') return codeRows(item, text);
   const paragraphs = text.split('\n');
   let paragraphStart = 0;
   if (!item.wrapWidth && !item.wrapCharacters) return paragraphs.map(line => {
@@ -288,6 +316,12 @@ function textRows(item, text) {
 
 export function sizeTextItem(item) {
   const text = formattedText(item);
+  if (item.textKind === 'code') {
+    const measure = measureLine(item.size, item.weight, false, 'ui-monospace, SFMono-Regular, Consolas, monospace');
+    const lines = text.split('\n');
+    const width = lines.reduce((max, line) => Math.max(max, measure(line.replace(/\t/g, '    '))), 1) + 24;
+    return { ...item, w: item.wrapWidth ?? width, h: codeRows(item, text).length * item.size * 1.25 + 24 + (item.codeLanguage ? 20 : 0) };
+  }
   if (!item.wrapWidth && !item.wrapCharacters) return { ...item, ...measureText(text, item.size, item.weight, item.italic) };
   const rows = textRows(item, text);
   const measure = measureLine(item.size, item.weight, item.italic);
@@ -339,6 +373,9 @@ export function compactListOrder(items) {
     list.sort((a, b) => a.listOrder - b.listOrder);
     const counters = new Map();
     list.forEach((item, index) => {
+      if (!counters.has(item.listDepth ?? 0) && Number.isSafeInteger(item.listStart)) {
+        counters.set(item.listDepth ?? 0, item.listStart - 2);
+      }
       const ordinal = nextListOrdinal(counters, item.listDepth ?? 0);
       if (item.listOrder !== index || (item.listOrdinal ?? item.listOrder) !== ordinal) {
         changed.set(item.id, sizeTextItem({ ...item, listOrder: index, listOrdinal: ordinal }));
@@ -502,15 +539,15 @@ export function revisionAppearance(timestamp, today = calendarDay()) {
   const age = Math.max(0, today - calendarDay(new Date(timestamp)));
   let bright = [36, 231, 118];
   let aged = [91, 138, 100];
-  let progress = (age - 1) / 9;
-  if (age > 20) {
+  let progress = age / 7;
+  if (age > 10) {
     bright = [255, 78, 89];
     aged = [136, 22, 42];
-    progress = (age - 21) / 9;
-  } else if (age > 10) {
+    progress = (age - 11) / 9;
+  } else if (age > 7) {
     bright = [255, 166, 35];
     aged = [181, 112, 56];
-    progress = (age - 11) / 9;
+    progress = (age - 8) / 2;
   }
   const fraction = Math.max(0, Math.min(1, progress));
   const channels = bright.map((channel, index) => Math.round(channel + (aged[index] - channel) * fraction));
@@ -542,6 +579,53 @@ export function bestRevisionTime(history = []) {
 
 export function revisionElapsed(startedAt, now = Date.now()) {
   return Math.max(0, Math.floor((now - startedAt) / 1000));
+}
+
+function validTextLink(value) {
+  try { return ['http:', 'https:', 'mailto:'].includes(new URL(value).protocol); }
+  catch { return false; }
+}
+
+function appendTextRuns(row, line, offsets, item, prefixLength = 0) {
+  if (!Object.keys(item.textMarks ?? {}).length && !item.textColors?.length && !item.textLinks?.length) {
+    row.textContent = line;
+    return;
+  }
+  function styleAt(character) {
+    const index = (offsets[character] ?? -1) - prefixLength;
+    if (character >= line.length || index < 0) return {};
+    const attrs = {};
+    const find = ranges => ranges?.find(range => index >= range.start && index < range.end);
+    const color = find(item.textColors)?.color;
+    const href = find(item.textLinks)?.href;
+    if (color) attrs.fill = color;
+    const marks = Object.fromEntries(['bold', 'italic', 'underline', 'strikethrough', 'code']
+      .map(mark => [mark, find(item.textMarks?.[mark])?.value]));
+    if (marks.bold !== undefined) attrs['font-weight'] = marks.bold ? 700 : 500;
+    if (marks.italic !== undefined) attrs['font-style'] = marks.italic ? 'italic' : 'normal';
+    if (marks.code) attrs['font-family'] = 'ui-monospace, SFMono-Regular, Consolas, monospace';
+    if (marks.underline !== undefined || marks.strikethrough !== undefined || href) {
+      const underline = marks.underline ?? item.underline ?? Boolean(href);
+      const strike = marks.strikethrough ?? item.strikethrough;
+      attrs['text-decoration'] = [underline && 'underline', strike && 'line-through'].filter(Boolean).join(' ') || 'none';
+    }
+    if (href && validTextLink(href)) {
+      attrs['data-href'] = href;
+      if (!color) attrs.fill = '#245dc4';
+    }
+    return attrs;
+  }
+  let start = 0;
+  let previous = styleAt(0);
+  for (let index = 1; index <= line.length; index++) {
+    const next = styleAt(index);
+    if (JSON.stringify(next) !== JSON.stringify(previous)) {
+      row.append(svg('tspan', previous, line.slice(start, index)));
+      start = index;
+      previous = next;
+    }
+  }
+  if (start < line.length) row.append(svg('tspan', previous, line.slice(start)));
 }
 
 export function renderElement(item, interactive = false) {
@@ -700,11 +784,15 @@ export function renderElement(item, interactive = false) {
     }
     case 'text': {
       if (interactive) group.append(svg('rect', { x, y, width: w, height: h, fill: 'transparent' }));
+      const code = item.textKind === 'code';
+      const inset = code ? 12 : 0;
+      const topInset = code ? 12 + (item.codeLanguage ? 20 : 0) : 0;
       const alignment = textAlignment(item);
       const factor = { left: 0, center: .5, right: 1 }[alignment];
-      const textX = x + w * factor;
+      const textX = code ? x + inset : x + w * factor;
       shape = svg('text', {
-        x: textX, y: y + item.size, fill: stroke, 'font-family': font, 'font-size': item.size,
+        x: textX, y: y + topInset + item.size, fill: stroke,
+        'font-family': code ? 'ui-monospace, SFMono-Regular, Consolas, monospace' : font, 'font-size': item.size,
         'font-weight': item.weight, opacity: opacity / 100, 'xml:space': 'preserve', style: 'white-space: pre',
         'font-style': item.italic ? 'italic' : 'normal', 'text-decoration': textDecoration(item),
         'text-anchor': { left: 'start', center: 'middle', right: 'end' }[alignment],
@@ -715,42 +803,21 @@ export function renderElement(item, interactive = false) {
         shape.setAttribute('paint-order', 'stroke');
       }
       const listPrefixLength = item.listId ? listMarker(item.listStyle ?? 'bullets', item.listOrdinal ?? item.listOrder).length : 0;
-      const textMarks = item.textMarks ?? {};
       textRows(item, formattedText(item)).forEach(({ line, inset, offsets }, index) => {
-        const row = svg('tspan', { x: textX + inset * (1 - factor), y: y + item.size + index * item.size * 1.25 });
-        const styleAt = character => {
-          if (character >= line.length) return {};
-          const sourceIndex = (offsets[character] ?? -1) - listPrefixLength;
-          if (sourceIndex < 0) return {};
-          const attrs = {};
-          const color = item.textColors?.find(range => sourceIndex >= range.start && sourceIndex < range.end)?.color;
-          if (color) attrs.fill = color;
-          const marks = {};
-          for (const mark of ['bold', 'italic', 'underline', 'strikethrough']) {
-            marks[mark] = textMarks[mark]?.find(range => sourceIndex >= range.start && sourceIndex < range.end)?.value;
-          }
-          if (marks.bold !== undefined) attrs['font-weight'] = marks.bold ? 700 : 500;
-          if (marks.italic !== undefined) attrs['font-style'] = marks.italic ? 'italic' : 'normal';
-          if (marks.underline !== undefined || marks.strikethrough !== undefined) {
-            const underline = marks.underline ?? item.underline;
-            const strike = marks.strikethrough ?? item.strikethrough;
-            attrs['text-decoration'] = [underline && 'underline', strike && 'line-through'].filter(Boolean).join(' ') || 'none';
-          }
-          return attrs;
-        };
-        let chunkStart = 0;
-        let previousStyle = styleAt(0);
-        for (let character = 1; character <= line.length; character++) {
-          const nextStyle = styleAt(character);
-          if (JSON.stringify(nextStyle) !== JSON.stringify(previousStyle)) {
-            row.append(svg('tspan', previousStyle, line.slice(chunkStart, character)));
-            chunkStart = character;
-            previousStyle = nextStyle;
-          }
-        }
-        if (chunkStart < line.length) row.append(svg('tspan', previousStyle, line.slice(chunkStart)));
+        const row = svg('tspan', { x: textX + inset * (1 - factor), y: y + topInset + item.size + index * item.size * 1.25 });
+        appendTextRuns(row, line, offsets, item, listPrefixLength);
         shape.append(row);
       });
+      if (code || item.textKind === 'quote') {
+        const wrapper = svg('g');
+        if (code) {
+          wrapper.append(svg('rect', { x, y, width: w, height: h, rx: 8, fill: '#edf1f5', stroke: '#d3dce4' }));
+          if (item.codeLanguage) wrapper.append(svg('text', { x: x + 12, y: y + 17, fill: '#536476',
+            'font-family': font, 'font-size': 12, 'font-weight': 650 }, item.codeLanguage));
+        } else wrapper.append(svg('rect', { x: x - 10, y, width: 3, height: h, rx: 1.5, fill: '#82a68c' }));
+        wrapper.append(shape);
+        shape = wrapper;
+      }
       break;
     }
     case 'image':
@@ -759,13 +826,15 @@ export function renderElement(item, interactive = false) {
     case 'table-cell': {
       shape = svg('rect', { x, y, width: w, height: h, ...attrs, 'pointer-events': 'all' });
       const padding = padCell(item);
-      const lines = wrapCell(item, w - 2 * padding.x);
+      const lines = textRows({ ...item, wrapWidth: w - 2 * padding.x }, item.text);
       const text = svg('text', {
         fill: defaultStyle.stroke, 'font-family': font, 'font-size': item.size, 'font-weight': item.weight,
         opacity: opacity / 100, style: 'white-space: pre',
       });
-      lines.forEach((line, index) => {
-        text.append(svg('tspan', { x: x + padding.x, y: y + padding.y + item.size * (1 + index * 1.25) }, line));
+      lines.forEach(({ line, offsets, inset }, index) => {
+        const row = svg('tspan', { x: x + padding.x + inset, y: y + padding.y + item.size * (1 + index * 1.25) });
+        appendTextRuns(row, line, offsets, item);
+        text.append(row);
       });
       group.append(text);
       break;
@@ -870,15 +939,23 @@ function validateBoard(raw, nested) {
       || (item.align !== undefined && (item.type !== 'text' || !['left', 'center', 'right'].includes(item.align)))
       || [item.italic, item.underline, item.strikethrough].some(value =>
         value !== undefined && (item.type !== 'text' || typeof value !== 'boolean'))
-      || (item.textColors !== undefined && (item.type !== 'text' || !Array.isArray(item.textColors)
+      || (item.textKind !== undefined && (item.type !== 'text' || !['heading', 'quote', 'code'].includes(item.textKind)))
+      || (item.codeLanguage !== undefined && (item.textKind !== 'code' || typeof item.codeLanguage !== 'string' || item.codeLanguage.length > 30))
+      || (item.textColors !== undefined && (!['text', 'table-cell'].includes(item.type) || !Array.isArray(item.textColors)
         || item.textColors.length > item.text.length || item.textColors.some((range, index) =>
           !range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end)
           || range.start < 0 || range.end <= range.start || range.end > item.text.length
           || (index > 0 && item.textColors[index - 1].end > range.start)
           || typeof range.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(range.color))))
-      || (item.textMarks !== undefined && (item.type !== 'text' || !item.textMarks || typeof item.textMarks !== 'object'
+      || (item.textLinks !== undefined && (!['text', 'table-cell'].includes(item.type) || !Array.isArray(item.textLinks)
+        || item.textLinks.length > item.text.length || item.textLinks.some((range, index) =>
+          !range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end)
+          || range.start < 0 || range.end <= range.start || range.end > item.text.length
+          || (index > 0 && item.textLinks[index - 1].end > range.start)
+          || typeof range.href !== 'string' || !validTextLink(range.href))))
+      || (item.textMarks !== undefined && (!['text', 'table-cell'].includes(item.type) || !item.textMarks || typeof item.textMarks !== 'object'
         || Array.isArray(item.textMarks) || Object.entries(item.textMarks).some(([mark, ranges]) =>
-          !['bold', 'italic', 'underline', 'strikethrough'].includes(mark) || !Array.isArray(ranges)
+          !['bold', 'italic', 'underline', 'strikethrough', 'code'].includes(mark) || !Array.isArray(ranges)
           || ranges.length > item.text.length || ranges.some((range, index) =>
             !range || !Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end)
             || range.start < 0 || range.end <= range.start || range.end > item.text.length
@@ -893,6 +970,7 @@ function validateBoard(raw, nested) {
           || !Number.isSafeInteger(item.listOrder) || item.listOrder < 0))
       || [item.listDepth, item.listOrdinal].some(value =>
         value !== undefined && (!item.listId || !Number.isSafeInteger(value) || value < 0))
+      || (item.listStart !== undefined && (!item.listId || !Number.isSafeInteger(item.listStart) || item.listStart < 1))
       || (item.type === 'image' && (typeof item.src !== 'string' || !imageSource.test(item.src)))) {
       throw new Error('This board file contains an invalid element.');
     }

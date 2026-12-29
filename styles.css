@@ -44,8 +44,13 @@ svg { display: block; }
 .icon-button:hover:enabled, .tool-button:hover { background: #edf3ed; color: var(--ink); }
 .export-button { display: inline-flex; align-items: center; gap: 8px; height: 37px; padding: 0 14px; border-radius: 8px; font-size: 14px; font-weight: 650; color: white; background: #214e3a; }
 .export-button:hover { background: #163e2c; }
+.reset-button {
+  display: inline-flex; align-items: center; gap: 6px; height: 37px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: 8px; font-size: 14px; font-weight: 600;
+}
+.reset-button:hover { background: var(--selected); }
 .popup { position: absolute; top: 46px; right: 0; min-width: 182px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: 0 7px 22px #263e291b; z-index: 7; }
-#file-menu { right: 91px; }
+#file-menu { right: 175px; }
 .popup button { display: block; width: 100%; padding: 9px 10px; text-align: left; border-radius: 6px; font-size: 14px; }
 .popup button:hover, .popup button:focus-visible { background: var(--selected); }
 .workspace { position: relative; min-height: 0; flex: 1; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); }
@@ -238,6 +243,8 @@ dialog::backdrop { background: #162e2756; }
 .revision-danger { background: #a32739; border-color: #a32739; }
 .revision-danger:hover { background: #862031; }
 @media (max-width: 480px) {
+  .reset-button span { display: none; }
+  #file-menu { right: 105px; }
   .notes-header { flex-wrap: wrap; gap: 6px; }
   .notes-header h2 { flex-basis: 100%; }
   #notes-status { margin-right: auto; }

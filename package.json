@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node serve.mjs",
-    "check": "node --check serve.mjs && node --check board.js && node --check editor.js && node --check search.js"
+    "test": "node --test rich-paste.test.mjs",
+    "check": "node --check serve.mjs && node --check board.js && node --check editor.js && node --check search.js && node --check rich-paste.js && node --check marked.js"
   }
 }

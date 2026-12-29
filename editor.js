@@ -7,6 +7,7 @@ import {
   canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems, calendarDay, noteMinimumSize,
   revisionDuration, bestRevisionTime, revisionElapsed,
 } from './board.js';
+import { readRichClipboard, richBlockElements, safeLink } from './rich-paste.js';
 
 const $ = id => document.getElementById(id);
 const canvas = $('canvas');
@@ -41,6 +42,7 @@ const paths = {
   board: '<rect x="4" y="4" width="16" height="14" rx="2"/><path d="M8 8h8m-8 4h4m0 6v3m-3 0h6"/>',
   menu: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   export: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/>',
+  reset: '<path d="M4 10a8 8 0 1 1 2 8M4 4v6h6"/>',
   check: '<path d="m5 12 4 4 10-10"/>',
   undo: '<path d="m8 5-4 5 4 5m-4-5h10a5 5 0 0 1 5 5v2"/>',
   redo: '<path d="m16 5 4 5-4 5m4-5H10a5 5 0 0 0-5 5v2"/>',
@@ -101,6 +103,7 @@ for (const button of $('selection-actions').querySelectorAll('button')) {
 }
 
 const localKey = 'fieldnote.board.v1';
+$('reset-board').innerHTML = icon('reset', 17) + '<span>Reset</span>';
 let board;
 try {
   board = readBoard(JSON.parse(localStorage.getItem(localKey)));
@@ -128,6 +131,24 @@ let searchIndex = -1;
 let searchDelay;
 let searchRun;
 let noteSession = null;
+let pendingConfirmation = null;
+
+function confirmAction(title, description, label, action) {
+  const dialog = $('confirm-dialog');
+  if (dialog.open) return;
+  $('confirm-heading').textContent = title;
+  $('confirm-description').textContent = description;
+  $('confirm-action').textContent = label;
+  pendingConfirmation = action;
+  dialog.showModal();
+}
+$('confirm-action').addEventListener('click', () => {
+  const action = pendingConfirmation;
+  pendingConfirmation = null;
+  $('confirm-dialog').close();
+  action?.();
+});
+$('confirm-dialog').addEventListener('close', () => { pendingConfirmation = null; });
 
 function readOnly() {
   return noteSession?.locked === true;
@@ -230,6 +251,7 @@ function chooseTool(value) {
 
 function updateNotesHeader() {
   const locked = readOnly();
+  $('notes-delete').hidden = Boolean(noteSession?.parent?.locked);
   $('notes-heading').textContent = board.title;
   $('notes-status').textContent = locked ? 'Read-only' : 'Editing';
   $('notes-done').setAttribute('aria-pressed', String(board.done === true));
@@ -304,6 +326,7 @@ function openNotes(item) {
   }
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
   view = restoreStoredView(item.view) ?? view;
+  if (item.view) view = clampReadOnlyView(view);
   if (item.view) render();
   else fit();
   $('notes-close').focus();
@@ -427,10 +450,21 @@ $('notes-lock').addEventListener('click', () => {
   tool = readOnly() ? 'hand' : 'select';
   render();
   view = lockedView;
+  if (readOnly()) view = clampReadOnlyView(view);
   canvasSize = { w: canvas.clientWidth, h: canvas.clientHeight };
   applyView();
   renderOverlay();
   persist();
+});
+$('notes-delete').addEventListener('click', () => {
+  if (!noteSession || noteSession.parent?.locked) return;
+  const { id } = noteSession;
+  const title = board.title;
+  confirmAction('Delete Notes?', 'Delete “' + title + '” and all notes inside? You can undo this action.', 'Delete', () => {
+    closeNotes();
+    selection.clear();
+    commitItems(board.items.filter(item => item.id !== id));
+  });
 });
 notesDialog.addEventListener('cancel', event => {
   event.preventDefault();
@@ -742,7 +776,7 @@ function applyView() {
   if (renamingNoteId) positionNoteTitleInput();
 }
 function canWrapText(items) {
-  return items.length > 0 && items.every(item => item.type === 'text' && !item.labelFor && !item.tableId);
+  return items.length > 0 && items.every(item => item.type === 'text' && !item.labelFor && !item.tableId && item.textKind !== 'code');
 }
 function selectedTableCells(items) {
   const tableIds = new Set(items.filter(item => item.type === 'table-cell').map(item => item.tableId));
@@ -1005,14 +1039,14 @@ function zoom(scale, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
 }
 function clampReadOnlyView(nextView, previousView = view) {
   const box = bounds(board.items);
-  if (!box) return nextView;
-  const breathingRoom = 24;
-  const scaledHeight = box.h * nextView.scale + breathingRoom * 2;
-  const y = scaledHeight <= canvas.clientHeight ? previousView.y
-    : Math.max(
-      canvas.clientHeight - (box.y + box.h) * nextView.scale - breathingRoom,
-      Math.min(-box.y * nextView.scale + breathingRoom, nextView.y),
-    );
+  if (!box) return { ...nextView, x: previousView.x, y: previousView.y };
+  const breathingRoom = Math.min(24, canvas.clientHeight / 8);
+  const top = breathingRoom - box.y * nextView.scale;
+  const bottom = canvas.clientHeight - breathingRoom - (box.y + box.h) * nextView.scale;
+  // When everything fits, keep it visible and stop wheel or drag movement.
+  const y = bottom >= top
+    ? Math.max(top, Math.min(bottom, nextView.scale === previousView.scale ? previousView.y : nextView.y))
+    : Math.max(bottom, Math.min(top, nextView.y));
   return {
     ...nextView,
     x: previousView.x,
@@ -1061,10 +1095,22 @@ surface.addEventListener('contextmenu', event => {
   render();
 });
 
+surface.addEventListener('click', event => {
+  const href = safeLink(event.target.closest?.('[data-href]')?.dataset.href);
+  if (href && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    window.open(href, '_blank', 'noopener,noreferrer');
+  }
+});
+
 function erase(target) {
   const item = targetItem(target);
   if (item) {
     const deleted = new Set(related(item));
+    if (board.items.some(other => deleted.has(other.id) && other.type === 'notes')) {
+      for (const id of deleted) gesture.pendingDelete.add(id);
+      return;
+    }
     board = { ...board, items: board.items.filter(other => !deleted.has(other.id)) };
     render();
   }
@@ -1102,7 +1148,7 @@ surface.addEventListener('pointerdown', event => {
     const openNoteId = readOnly() && event.button === 0 && item?.type === 'notes' ? item.id : null;
     capture(event, { type: 'pan', screen, view, openNoteId });
   } else if (tool === 'eraser') {
-    capture(event, { type: 'erase', previous });
+    capture(event, { type: 'erase', previous, pendingDelete: new Set() });
     erase(event.target);
   } else if (tool === 'select') {
     const click = !handle && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
@@ -1348,6 +1394,12 @@ function endGesture(cancelled) {
     render();
     return;
   }
+  if (action.type === 'erase') {
+    if (action.previous !== board) commit(board, action.previous);
+    else render();
+    if (action.pendingDelete.size) requestDelete(action.pendingDelete);
+    return;
+  }
   if (action.type === 'draw') {
     const item = action.draft;
     const box = bounds([item]);
@@ -1417,8 +1469,7 @@ canvas.addEventListener('wheel', event => {
   } else {
     if (readOnly()) {
       const previousView = view;
-      view.y -= event.deltaY * mode;
-      view = clampReadOnlyView(view, previousView);
+      view = clampReadOnlyView({ ...view, y: view.y - event.deltaY * mode }, previousView);
     } else {
       view.x -= (event.shiftKey && !event.deltaX ? event.deltaY : event.deltaX) * mode;
       view.y -= (event.shiftKey ? 0 : event.deltaY) * mode;
@@ -1480,6 +1531,11 @@ function remapTextMarks(marks, previousText, nextText) {
   ]).filter(([, ranges]) => ranges.length));
 }
 
+function remapTextLinks(links, previousText, nextText) {
+  return remapTextColors(links.map(range => ({ ...range, color: range.href })), previousText, nextText)
+    .map(({ start, end, color }) => ({ start, end, href: color }));
+}
+
 function setTextMark(ranges, start, end, value, baseValue) {
   const updated = [];
   for (const range of ranges) {
@@ -1529,6 +1585,7 @@ function openText(at, existing, container) {
   let wrapCharacters = existing?.wrapCharacters;
   const defaultTextColor = existing?.stroke ?? style.stroke;
   let textColors = existing?.textColors?.map(range => ({ ...range })) ?? [];
+  let textLinks = existing?.textLinks?.map(range => ({ ...range })) ?? [];
   let textMarks = Object.fromEntries(Object.entries(existing?.textMarks ?? {}).map(([mark, ranges]) => [
     mark, ranges.map(range => ({ ...range })),
   ]));
@@ -1699,7 +1756,7 @@ function openText(at, existing, container) {
     const top = center ? center.y * view.scale + view.y - height / 2 : location.y * view.scale + view.y;
     editor.style.top = Math.max(0, Math.min(canvas.clientHeight - height - toolbarHeight, top - toolbarHeight)) + 'px';
   }
-  function finish(cancelled, splitRows = [], pastedTable = null) {
+  function finish(cancelled, splitRows = [], pastedTable = null, pastedBlocks = null) {
     textEditor = null;
     editor.remove();
     tool = 'select';
@@ -1711,18 +1768,20 @@ function openText(at, existing, container) {
     let next = existing;
     if (existing?.type === 'table-cell') {
       if (input.value !== existing.text) {
-        items = updateTableCell(items, existing, input.value);
+        items = updateTableCell(items, existing, input.value).map(item => item.id === existing.id
+          ? { ...item, textColors, textMarks, textLinks } : item);
         next = items.find(item => item.id === existing.id);
         selection = new Set(related(next, items));
       }
     } else if (input.value.trim() && (input.value !== existing?.text || wrapCharacters !== existing?.wrapCharacters
       || JSON.stringify(textColors) !== JSON.stringify(existing?.textColors ?? [])
+      || JSON.stringify(textLinks) !== JSON.stringify(existing?.textLinks ?? [])
       || JSON.stringify(textMarks) !== JSON.stringify(existing?.textMarks ?? {}))) {
       next = existing
         ? sizeTextItem({ ...existing, text: input.value, textColors: textColors.length ? textColors : undefined,
-          textMarks: Object.keys(textMarks).length ? textMarks : undefined, wrapCharacters })
+          textMarks: Object.keys(textMarks).length ? textMarks : undefined, textLinks: textLinks.length ? textLinks : undefined, wrapCharacters })
         : textElement(input.value, at.x, at.y, { wrapCharacters, textColors: textColors.length ? textColors : undefined,
-          textMarks: Object.keys(textMarks).length ? textMarks : undefined }, style);
+          textMarks: Object.keys(textMarks).length ? textMarks : undefined, textLinks: textLinks.length ? textLinks : undefined }, style);
       if (container) next = positionLabel({ ...next, labelFor: container.id, labelBackdrop: container.type === 'arrow' }, container);
       items = existing
         ? board.items.map(item => item.id === next.id ? next : item)
@@ -1742,7 +1801,11 @@ function openText(at, existing, container) {
       ? { x: outline.x, y: outline.y + outline.h + gap }
       : cover ? { x: cover.x + cover.w + gap * 2, y: cover.y }
         : { x: location.x, y: next ? next.y + next.h + gap : location.y };
-    if (pastedTable) {
+    if (pastedBlocks?.length) {
+      const blocks = richBlockElements(pastedBlocks, anchor.x, anchor.y, style);
+      items = [...items, ...blocks];
+      selection = new Set(blocks.map(item => item.id));
+    } else if (pastedTable) {
       const table = tableElements(pastedTable, anchor.x, anchor.y);
       items = [...items, ...table];
       selection = new Set(table.map(item => item.id));
@@ -1767,10 +1830,34 @@ function openText(at, existing, container) {
   input.addEventListener('input', () => {
     textColors = remapTextColors(textColors, previousText, input.value);
     textMarks = remapTextMarks(textMarks, previousText, input.value);
+    textLinks = remapTextLinks(textLinks, previousText, input.value);
     previousText = input.value;
     sizeInput();
   });
   input.addEventListener('paste', event => {
+    const rich = !pasteMode && existing?.type !== 'table-cell' && existing?.textKind !== 'code'
+      ? readRichClipboard(event.clipboardData) : null;
+    if (rich?.length) {
+      event.preventDefault();
+      if (rich.length === 1 && rich[0].kind === 'text' && !rich[0].quote) {
+        const block = rich[0];
+        const start = input.selectionStart;
+        input.setRangeText(block.text, start, input.selectionEnd, 'end');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        const shift = range => ({ ...range, start: range.start + start, end: range.end + start });
+        textColors = normalizeTextColors([...textColors, ...(block.textColors ?? []).map(shift)]);
+        textLinks = [...textLinks, ...(block.textLinks ?? []).map(shift)].sort((a, b) => a.start - b.start);
+        for (const [mark, ranges] of Object.entries(block.textMarks ?? {})) {
+          textMarks[mark] = normalizeTextMarkRanges([...(textMarks[mark] ?? []), ...ranges.map(shift)]);
+        }
+      } else {
+        input.setRangeText('', input.selectionStart, input.selectionEnd, 'end');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        finish(false, [], null, rich);
+        canvas.focus();
+      }
+      return;
+    }
     const table = readClipboardTable(event.clipboardData);
     if (table) {
       event.preventDefault();
@@ -1826,10 +1913,22 @@ function openText(at, existing, container) {
   input.setSelectionRange(input.value.length, input.value.length);
 }
 
+function requestDelete(ids) {
+  const targets = new Set(ids);
+  const notes = board.items.filter(item => targets.has(item.id) && item.type === 'notes');
+  const remove = () => {
+    selection.clear();
+    commitItems(board.items.filter(item => !targets.has(item.id)));
+  };
+  if (!notes.length) {
+    remove();
+    return;
+  }
+  const name = notes.length === 1 ? '“' + notes[0].title + '”' : notes.length + ' Notes containers';
+  confirmAction('Delete Notes?', 'Delete ' + name + ' and all notes inside? You can undo this action.', 'Delete', remove);
+}
 function removeSelected() {
-  const remaining = board.items.filter(item => !selection.has(item.id));
-  selection.clear();
-  commitItems(remaining);
+  if (selection.size) requestDelete(selection);
 }
 function pasteItems(items) {
   const groupIds = new Map();
@@ -1871,6 +1970,29 @@ function moveSelection(key, amount) {
 
 function centerPoint() {
   return worldPoint({ x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 });
+}
+
+function pasteRichDocument(blocks) {
+  const width = Math.min(640, Math.max(160, (canvas.clientWidth - 48) / view.scale));
+  const origin = worldPoint({ x: 34, y: 32 });
+  let items = richBlockElements(blocks, origin.x, origin.y, style, width);
+  const box = bounds(items);
+  if (!box) return;
+  const overlaps = board.items.some(item => {
+    const other = bounds([item]);
+    return other && box.x < other.x + other.w + 16 && box.x + box.w + 16 > other.x
+      && box.y < other.y + other.h + 16 && box.y + box.h + 16 > other.y;
+  });
+  if (overlaps) {
+    const existing = bounds(board.items);
+    const dx = existing.x + existing.w + 48 - box.x;
+    const dy = origin.y - box.y;
+    items = items.map(item => ({ ...item, x: item.x + dx, y: item.y + dy }));
+    view = { ...view, x: 24 - (box.x + dx) * view.scale, y: 32 - (box.y + dy) * view.scale };
+  }
+  tool = 'select';
+  selection = new Set(items.map(item => item.id));
+  commitItems([...board.items, ...items]);
 }
 async function insertImage(file, location = centerPoint(), center = true) {
   if (readOnly()) return;
@@ -2017,6 +2139,15 @@ $('title').addEventListener('change', event => {
 $('title').addEventListener('keydown', event => { if (event.key === 'Enter') event.target.blur(); });
 $('undo').addEventListener('click', () => history('undo'));
 $('redo').addEventListener('click', () => history('redo'));
+$('reset-board').addEventListener('click', () => {
+  confirmAction('Reset board?', 'Clear the board and all its Notes containers? You can undo this action.', 'Reset board', () => {
+    selection.clear();
+    inspectedId = null;
+    tool = 'select';
+    commit({ format: 'fieldnote', version: 1, title: 'Untitled board', grid: true, items: [] });
+    fit();
+  });
+});
 $('zoom-in').addEventListener('click', () => zoom(view.scale * 1.25));
 $('zoom-out').addEventListener('click', () => zoom(view.scale / 1.25));
 $('zoom-level').addEventListener('click', () => zoom(1));
@@ -2044,7 +2175,7 @@ function isEditing(target) {
   return Boolean(target.closest?.('input, textarea, select, .text-editor, .canvas-search, [contenteditable="true"]'));
 }
 document.addEventListener('keydown', event => {
-  if (event.defaultPrevented || help.open || revisionClearDialog.open) return;
+  if (event.defaultPrevented || help.open || revisionClearDialog.open || $('confirm-dialog').open) return;
   clearTimeout(pendingNoteOpen);
   const key = event.key.toLowerCase();
   const modifier = event.metaKey || event.ctrlKey;
@@ -2131,6 +2262,12 @@ for (const operation of ['copy', 'cut']) {
 }
 document.addEventListener('paste', event => {
   if (event.defaultPrevented || readOnly() || isEditing(event.target) || help.open || gesture) return;
+  const rich = readRichClipboard(event.clipboardData);
+  if (rich?.length) {
+    pasteRichDocument(rich);
+    event.preventDefault();
+    return;
+  }
   const table = readClipboardTable(event.clipboardData);
   if (table) {
     const at = centerPoint();
@@ -2191,6 +2328,7 @@ new ResizeObserver(() => {
   if (!textEditor && !gesture) {
     view.x += (next.w - canvasSize.w) / 2;
     view.y += (next.h - canvasSize.h) / 2;
+    if (readOnly()) view = clampReadOnlyView(view);
     applyView();
   }
   canvasSize = next;

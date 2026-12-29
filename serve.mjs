@@ -7,6 +7,8 @@ const assets = {
   '/board.js': ['board.js', 'text/javascript'],
   '/editor.js': ['editor.js', 'text/javascript'],
   '/search.js': ['search.js', 'text/javascript'],
+  '/rich-paste.js': ['rich-paste.js', 'text/javascript'],
+  '/marked.js': ['marked.js', 'text/javascript'],
 };
 
 const port = Number(process.env.PORT ?? 4173);
