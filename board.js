@@ -561,6 +561,13 @@ export function revisionAppearance(timestamp, today = calendarDay()) {
   return { fill, label, ink: luminance >= .18 ? '#000000' : '#ffffff' };
 }
 
+export function resetNoteRevisionDates(items, timestamp) {
+  return items.map(item => item.type === 'notes'
+    ? { ...item, revisedAt: timestamp, manualRevisedAt: timestamp,
+      items: resetNoteRevisionDates(item.items, timestamp) }
+    : item);
+}
+
 export function noteMinimumSize(note) {
   if (note.revisionHistory?.length) return { w: 228, h: 96 };
   if (note.revisedAt !== undefined) return { w: 182, h: 76 };

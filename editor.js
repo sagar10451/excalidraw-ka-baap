@@ -5,7 +5,7 @@ import {
   readClipboardTable, tableElements, updateTableCell, resizeTable,
   minimumTextWidth, reflowTextItems,
   canvasText, pasteWrapCharacters, textAlignment, textDecoration, enclosedItems, calendarDay, noteMinimumSize,
-  revisionDuration, bestRevisionTime, revisionElapsed,
+  revisionDuration, bestRevisionTime, revisionElapsed, resetNoteRevisionDates,
 } from './board.js';
 import { readRichClipboard, richBlockElements, safeLink } from './rich-paste.js';
 
@@ -2140,12 +2140,13 @@ $('title').addEventListener('keydown', event => { if (event.key === 'Enter') eve
 $('undo').addEventListener('click', () => history('undo'));
 $('redo').addEventListener('click', () => history('redo'));
 $('reset-board').addEventListener('click', () => {
-  confirmAction('Reset board?', 'Clear the board and all its Notes containers? You can undo this action.', 'Reset board', () => {
-    selection.clear();
-    inspectedId = null;
-    tool = 'select';
-    commit({ format: 'fieldnote', version: 1, title: 'Untitled board', grid: true, items: [] });
-    fit();
+  if (!board.items.some(item => item.type === 'notes')) {
+    notify('No Notes containers to reset.');
+    return;
+  }
+  confirmAction('Reset revision dates?', 'Set Last Revised to today for every Notes container? Revision history and notes will stay intact. You can undo this action.', 'Reset dates', () => {
+    commitItems(resetNoteRevisionDates(board.items, Date.now()));
+    notify('All Notes revision dates set to today.');
   });
 });
 $('zoom-in').addEventListener('click', () => zoom(view.scale * 1.25));
